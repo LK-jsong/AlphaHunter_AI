@@ -1,6 +1,8 @@
 from __future__ import annotations
 from dataclasses import dataclass
 
+from app.backtest_engine.calendar import trading_dates
+
 @dataclass
 class Position:
     stock_id: int
@@ -14,19 +16,22 @@ class Position:
 
 def simulate_portfolio(conn, run_id: int, config: dict) -> dict:
     pconf = config["portfolio"]
+    entry_ratings = tuple(pconf.get("entry_ratings", ["FOCUS", "TRIAL"]))
     capital = float(pconf["initial_capital"])
     cash = capital
     positions: list[Position] = []
     equity_curve = []
 
-    dates = conn.execute(
-        """SELECT DISTINCT signal_date FROM backtest_signal
-           WHERE backtest_run_id=? ORDER BY signal_date""",
+    run = conn.execute(
+        "SELECT start_date,end_date FROM backtest_run WHERE backtest_run_id=?",
         (run_id,),
-    ).fetchall()
+    ).fetchone()
+    if not run:
+        return {}
 
-    for drow in dates:
-        d = drow["signal_date"]
+    dates = trading_dates(conn, run["start_date"], run["end_date"])
+
+    for d in dates:
 
         # Exit positions reaching holding days, stop loss or take profit.
         still_open = []
@@ -45,12 +50,16 @@ def simulate_portfolio(conn, run_id: int, config: dict) -> dict:
             last = bars[-1]
             current = float(last["close"])
             held_days = len(bars)
-            should_exit = (
-                held_days >= int(pconf["holding_days"])
-                or current / pos.entry_price - 1 <= -float(pconf["stop_loss_pct"])
-                or current / pos.entry_price - 1 >= float(pconf["take_profit_pct"])
-            )
+            realized = current / pos.entry_price - 1
+            stop_hit = min(float(b["low"]) for b in bars) / pos.entry_price - 1 <= -float(pconf["stop_loss_pct"])
+            take_hit = max(float(b["high"]) for b in bars) / pos.entry_price - 1 >= float(pconf["take_profit_pct"])
+            should_exit = held_days >= int(pconf["holding_days"]) or stop_hit or take_hit
             if should_exit:
+                exit_reason = "TIME_EXIT"
+                if stop_hit:
+                    exit_reason = "STOP_LOSS"
+                elif take_hit:
+                    exit_reason = "TAKE_PROFIT"
                 cash += pos.shares * current
                 conn.execute(
                     """UPDATE backtest_trade SET exit_date=?,exit_price=?,
@@ -59,8 +68,8 @@ def simulate_portfolio(conn, run_id: int, config: dict) -> dict:
                          AND exit_date IS NULL""",
                     (
                         d, current,
-                        "RULE_EXIT",
-                        current / pos.entry_price - 1,
+                        exit_reason,
+                        realized,
                         run_id, pos.stock_id, pos.entry_date,
                     ),
                 )
@@ -72,10 +81,10 @@ def simulate_portfolio(conn, run_id: int, config: dict) -> dict:
             """SELECT bs.*,sm.ticker FROM backtest_signal bs
                JOIN stock_master sm ON sm.stock_id=bs.stock_id
                WHERE bs.backtest_run_id=? AND bs.signal_date=?
-                 AND bs.rating IN ('FOCUS','TRIAL')
                ORDER BY bs.signal_strength DESC""",
             (run_id, d),
         ).fetchall()
+        signals = [s for s in signals if s["rating"] in entry_ratings]
 
         for s in signals:
             if len(positions) >= int(pconf["max_positions"]):

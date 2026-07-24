@@ -61,6 +61,9 @@ def generate_candidates(conn, signal_date: str, feature_config: dict, backtest_c
         market = _latest_market(conn, stock["stock_id"], signal_date)
         if not market:
             continue
+        max_entry_price = rules.get("max_entry_price")
+        if max_entry_price is not None and float(market["close"] or 0) > float(max_entry_price):
+            continue
         if float(market["dollar_volume"] or 0) < rules["min_dollar_volume"]:
             continue
 

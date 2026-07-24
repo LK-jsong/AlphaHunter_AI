@@ -23,10 +23,10 @@ def build_signal_strength(
 def signal_rating(strength: float, risk_score: float) -> str:
     if risk_score >= 80:
         return "REJECT"
-    if strength >= 80:
+    if strength >= 50:
         return "FOCUS"
-    if strength >= 70:
+    if strength >= 40:
         return "TRIAL"
-    if strength >= 60:
+    if strength >= 25:
         return "WATCH"
     return "IGNORE"

@@ -29,8 +29,8 @@ def main():
             (run["backtest_run_id"],)
         ).fetchone()
 
-    print(f"Backtest #{run['backtest_run_id']} — {run['run_name']}")
-    print(f"{run['start_date']} → {run['end_date']} | {run['status']}")
+    print(f"Backtest #{run['backtest_run_id']} - {run['run_name']}")
+    print(f"{run['start_date']} -> {run['end_date']} | {run['status']}")
     print("="*70)
     if not s:
         print("Summary not available.")

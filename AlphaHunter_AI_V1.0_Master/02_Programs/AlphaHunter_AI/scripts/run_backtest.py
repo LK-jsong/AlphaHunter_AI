@@ -120,7 +120,7 @@ def main():
                     summary.get("avg_return_20d"),
                     summary.get("avg_return_30d"),
                     summary.get("avg_max_gain_30d"),
-                    summary.get("avg_max_drawdown_30d"),
+                    summary.get("avg_max_drawdown"),
                     summary.get("hit_20pct_rate"),
                     summary.get("hit_50pct_rate"),
                     summary.get("hit_100pct_rate"),
