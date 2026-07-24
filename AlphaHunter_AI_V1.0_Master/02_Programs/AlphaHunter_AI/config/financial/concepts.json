@@ -1,0 +1,132 @@
+{
+  "version": "1.0",
+  "metrics": {
+    "revenue": {
+      "kind": "duration",
+      "units": [
+        "USD"
+      ],
+      "aliases": [
+        "RevenueFromContractWithCustomerExcludingAssessedTax",
+        "SalesRevenueNet",
+        "Revenues"
+      ]
+    },
+    "gross_profit": {
+      "kind": "duration",
+      "units": [
+        "USD"
+      ],
+      "aliases": [
+        "GrossProfit"
+      ]
+    },
+    "operating_income": {
+      "kind": "duration",
+      "units": [
+        "USD"
+      ],
+      "aliases": [
+        "OperatingIncomeLoss"
+      ]
+    },
+    "net_income": {
+      "kind": "duration",
+      "units": [
+        "USD"
+      ],
+      "aliases": [
+        "NetIncomeLoss",
+        "ProfitLoss"
+      ]
+    },
+    "operating_cash_flow": {
+      "kind": "duration",
+      "units": [
+        "USD"
+      ],
+      "aliases": [
+        "NetCashProvidedByUsedInOperatingActivities"
+      ]
+    },
+    "capex": {
+      "kind": "duration",
+      "units": [
+        "USD"
+      ],
+      "aliases": [
+        "PaymentsToAcquirePropertyPlantAndEquipment",
+        "PaymentsForAdditionsToPropertyPlantAndEquipment"
+      ]
+    },
+    "cash": {
+      "kind": "instant",
+      "units": [
+        "USD"
+      ],
+      "aliases": [
+        "CashAndCashEquivalentsAtCarryingValue",
+        "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"
+      ]
+    },
+    "assets": {
+      "kind": "instant",
+      "units": [
+        "USD"
+      ],
+      "aliases": [
+        "Assets"
+      ]
+    },
+    "liabilities": {
+      "kind": "instant",
+      "units": [
+        "USD"
+      ],
+      "aliases": [
+        "Liabilities"
+      ]
+    },
+    "current_assets": {
+      "kind": "instant",
+      "units": [
+        "USD"
+      ],
+      "aliases": [
+        "AssetsCurrent"
+      ]
+    },
+    "current_liabilities": {
+      "kind": "instant",
+      "units": [
+        "USD"
+      ],
+      "aliases": [
+        "LiabilitiesCurrent"
+      ]
+    },
+    "debt": {
+      "kind": "instant",
+      "units": [
+        "USD"
+      ],
+      "aliases": [
+        "LongTermDebtAndFinanceLeaseObligationsCurrent",
+        "LongTermDebtCurrent",
+        "LongTermDebtNoncurrent",
+        "LongTermDebt"
+      ]
+    },
+    "shares_outstanding": {
+      "kind": "instant",
+      "units": [
+        "shares"
+      ],
+      "aliases": [
+        "CommonStocksIncludingAdditionalPaidInCapitalMember",
+        "EntityCommonStockSharesOutstanding",
+        "CommonStockSharesOutstanding"
+      ]
+    }
+  }
+}

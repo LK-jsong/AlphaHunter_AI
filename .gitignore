@@ -1,0 +1,25 @@
+# Local environments and secrets
+.venv/
+**/.venv/
+.env
+**/.env
+
+# Python-generated files
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+**/.pytest_cache/
+
+# Local databases and generated reports
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+data/backtest_run_*.csv
+**/data/backtest_run_*.csv
+
+# Editor and OS artifacts
+.DS_Store
+Thumbs.db
+~$*

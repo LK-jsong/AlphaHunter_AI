@@ -1,0 +1,227 @@
+{
+  "version": "1.0",
+  "categories": [
+    {
+      "code": "COMMERCIAL",
+      "name": "Commercial",
+      "events": [
+        {
+          "code": "MAJOR_CONTRACT",
+          "name": "Major Contract",
+          "base_score": 82,
+          "polarity": 1
+        },
+        {
+          "code": "STRATEGIC_PARTNERSHIP",
+          "name": "Strategic Partnership",
+          "base_score": 72,
+          "polarity": 1
+        },
+        {
+          "code": "CUSTOMER_EXPANSION",
+          "name": "Customer Expansion",
+          "base_score": 68,
+          "polarity": 1
+        },
+        {
+          "code": "CONTRACT_TERMINATION",
+          "name": "Contract Termination",
+          "base_score": 78,
+          "polarity": -1
+        }
+      ]
+    },
+    {
+      "code": "CORPORATE_ACTION",
+      "name": "Corporate Action",
+      "events": [
+        {
+          "code": "MERGER_ACQUISITION",
+          "name": "Merger or Acquisition",
+          "base_score": 88,
+          "polarity": 1
+        },
+        {
+          "code": "SHARE_BUYBACK",
+          "name": "Share Buyback",
+          "base_score": 70,
+          "polarity": 1
+        },
+        {
+          "code": "REVERSE_SPLIT",
+          "name": "Reverse Split",
+          "base_score": 88,
+          "polarity": -1
+        },
+        {
+          "code": "SPINOFF",
+          "name": "Spinoff",
+          "base_score": 60,
+          "polarity": 1
+        }
+      ]
+    },
+    {
+      "code": "FINANCING",
+      "name": "Financing",
+      "events": [
+        {
+          "code": "ATM_OFFERING",
+          "name": "ATM Offering",
+          "base_score": 82,
+          "polarity": -1
+        },
+        {
+          "code": "PUBLIC_OFFERING",
+          "name": "Public Offering",
+          "base_score": 85,
+          "polarity": -1
+        },
+        {
+          "code": "PRIVATE_PLACEMENT",
+          "name": "Private Placement",
+          "base_score": 65,
+          "polarity": -1
+        },
+        {
+          "code": "DEBT_REFINANCING",
+          "name": "Debt Refinancing",
+          "base_score": 45,
+          "polarity": 1
+        },
+        {
+          "code": "GOING_CONCERN",
+          "name": "Going Concern Warning",
+          "base_score": 92,
+          "polarity": -1
+        }
+      ]
+    },
+    {
+      "code": "REGULATORY",
+      "name": "Regulatory",
+      "events": [
+        {
+          "code": "FDA_APPROVAL",
+          "name": "FDA Approval",
+          "base_score": 95,
+          "polarity": 1
+        },
+        {
+          "code": "FDA_REJECTION",
+          "name": "FDA Rejection",
+          "base_score": 98,
+          "polarity": -1
+        },
+        {
+          "code": "DELISTING_NOTICE",
+          "name": "Delisting Notice",
+          "base_score": 94,
+          "polarity": -1
+        },
+        {
+          "code": "COMPLIANCE_REGAINED",
+          "name": "Compliance Regained",
+          "base_score": 62,
+          "polarity": 1
+        },
+        {
+          "code": "SEC_INVESTIGATION",
+          "name": "SEC Investigation",
+          "base_score": 90,
+          "polarity": -1
+        }
+      ]
+    },
+    {
+      "code": "FINANCIAL",
+      "name": "Financial",
+      "events": [
+        {
+          "code": "EARNINGS_BEAT",
+          "name": "Earnings Beat",
+          "base_score": 65,
+          "polarity": 1
+        },
+        {
+          "code": "EARNINGS_MISS",
+          "name": "Earnings Miss",
+          "base_score": 68,
+          "polarity": -1
+        },
+        {
+          "code": "GUIDANCE_RAISED",
+          "name": "Guidance Raised",
+          "base_score": 78,
+          "polarity": 1
+        },
+        {
+          "code": "GUIDANCE_CUT",
+          "name": "Guidance Cut",
+          "base_score": 82,
+          "polarity": -1
+        },
+        {
+          "code": "CASH_FLOW_IMPROVEMENT",
+          "name": "Cash Flow Improvement",
+          "base_score": 72,
+          "polarity": 1
+        }
+      ]
+    },
+    {
+      "code": "INSIDER",
+      "name": "Insider",
+      "events": [
+        {
+          "code": "INSIDER_BUY",
+          "name": "Insider Buy",
+          "base_score": 76,
+          "polarity": 1
+        },
+        {
+          "code": "INSIDER_SELL",
+          "name": "Insider Sell",
+          "base_score": 52,
+          "polarity": -1
+        },
+        {
+          "code": "CEO_CHANGE",
+          "name": "CEO Change",
+          "base_score": 40,
+          "polarity": 0
+        }
+      ]
+    },
+    {
+      "code": "PRODUCT",
+      "name": "Product",
+      "events": [
+        {
+          "code": "PRODUCT_LAUNCH",
+          "name": "Product Launch",
+          "base_score": 58,
+          "polarity": 1
+        },
+        {
+          "code": "CLINICAL_SUCCESS",
+          "name": "Clinical Trial Success",
+          "base_score": 88,
+          "polarity": 1
+        },
+        {
+          "code": "CLINICAL_FAILURE",
+          "name": "Clinical Trial Failure",
+          "base_score": 94,
+          "polarity": -1
+        },
+        {
+          "code": "PATENT_GRANTED",
+          "name": "Patent Granted",
+          "base_score": 50,
+          "polarity": 1
+        }
+      ]
+    }
+  ]
+}

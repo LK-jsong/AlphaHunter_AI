@@ -1,0 +1,150 @@
+{
+  "version": "1.0",
+  "features": [
+    {
+      "code": "market_return_5d",
+      "group": "market",
+      "weight": 1.0,
+      "scale": 0.2,
+      "clip": 1.0
+    },
+    {
+      "code": "market_return_20d",
+      "group": "market",
+      "weight": 1.2,
+      "scale": 0.5,
+      "clip": 1.0
+    },
+    {
+      "code": "volume_ratio_20d",
+      "group": "market",
+      "weight": 1.4,
+      "scale": 5.0,
+      "clip": 1.0
+    },
+    {
+      "code": "breakout_20d",
+      "group": "market",
+      "weight": 1.1,
+      "scale": 1.0,
+      "clip": 1.0
+    },
+    {
+      "code": "dollar_volume_log",
+      "group": "market",
+      "weight": 0.7,
+      "scale": 8.0,
+      "clip": 1.0
+    },
+    {
+      "code": "positive_event_score_30d",
+      "group": "event",
+      "weight": 1.4,
+      "scale": 200.0,
+      "clip": 1.0
+    },
+    {
+      "code": "negative_event_score_30d",
+      "group": "event",
+      "weight": 1.5,
+      "scale": 200.0,
+      "clip": 1.0
+    },
+    {
+      "code": "positive_event_count_30d",
+      "group": "event",
+      "weight": 1.0,
+      "scale": 5.0,
+      "clip": 1.0
+    },
+    {
+      "code": "negative_event_count_30d",
+      "group": "event",
+      "weight": 1.1,
+      "scale": 5.0,
+      "clip": 1.0
+    },
+    {
+      "code": "event_continuity_30d",
+      "group": "event",
+      "weight": 1.2,
+      "scale": 4.0,
+      "clip": 1.0
+    },
+    {
+      "code": "insider_buy_value_90d_log",
+      "group": "event",
+      "weight": 0.9,
+      "scale": 7.0,
+      "clip": 1.0
+    },
+    {
+      "code": "insider_sell_value_90d_log",
+      "group": "event",
+      "weight": 0.8,
+      "scale": 7.0,
+      "clip": 1.0
+    },
+    {
+      "code": "fundamental_score",
+      "group": "financial",
+      "weight": 1.0,
+      "scale": 100.0,
+      "clip": 1.0
+    },
+    {
+      "code": "financial_risk_score",
+      "group": "financial",
+      "weight": 1.2,
+      "scale": 100.0,
+      "clip": 1.0
+    },
+    {
+      "code": "revenue_growth",
+      "group": "financial",
+      "weight": 1.1,
+      "scale": 1.0,
+      "clip": 1.0
+    },
+    {
+      "code": "gross_margin",
+      "group": "financial",
+      "weight": 0.8,
+      "scale": 1.0,
+      "clip": 1.0
+    },
+    {
+      "code": "operating_cash_flow_margin",
+      "group": "financial",
+      "weight": 1.0,
+      "scale": 1.0,
+      "clip": 1.0
+    },
+    {
+      "code": "shares_growth",
+      "group": "financial",
+      "weight": 1.1,
+      "scale": 1.0,
+      "clip": 1.0
+    },
+    {
+      "code": "cash_risk",
+      "group": "financial",
+      "weight": 1.2,
+      "scale": 100.0,
+      "clip": 1.0
+    },
+    {
+      "code": "dilution_risk",
+      "group": "financial",
+      "weight": 1.2,
+      "scale": 100.0,
+      "clip": 1.0
+    }
+  ],
+  "group_weights": {
+    "market": 0.35,
+    "event": 0.4,
+    "financial": 0.25
+  }
+}

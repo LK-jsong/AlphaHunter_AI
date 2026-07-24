@@ -1,0 +1,162 @@
+{
+  "version": "1.0",
+  "rules": [
+    {
+      "event_code": "ATM_OFFERING",
+      "keywords": [
+        "at-the-market",
+        "sales agreement",
+        "equity distribution agreement",
+        "atm program"
+      ],
+      "form_types": [
+        "8-K",
+        "S-3",
+        "424B5"
+      ],
+      "confidence_boost": 0.18,
+      "materiality_boost": 12
+    },
+    {
+      "event_code": "PUBLIC_OFFERING",
+      "keywords": [
+        "underwritten public offering",
+        "registered direct offering",
+        "common stock offering"
+      ],
+      "form_types": [
+        "8-K",
+        "S-1",
+        "S-3",
+        "424B4",
+        "424B5"
+      ],
+      "confidence_boost": 0.18,
+      "materiality_boost": 10
+    },
+    {
+      "event_code": "REVERSE_SPLIT",
+      "keywords": [
+        "reverse stock split",
+        "reverse split ratio"
+      ],
+      "form_types": [
+        "8-K",
+        "DEF 14A",
+        "PRE 14A"
+      ],
+      "confidence_boost": 0.22,
+      "materiality_boost": 10
+    },
+    {
+      "event_code": "DELISTING_NOTICE",
+      "keywords": [
+        "delisting",
+        "minimum bid price requirement",
+        "nasdaq compliance notice"
+      ],
+      "form_types": [
+        "8-K"
+      ],
+      "confidence_boost": 0.22,
+      "materiality_boost": 12
+    },
+    {
+      "event_code": "GOING_CONCERN",
+      "keywords": [
+        "substantial doubt about our ability to continue as a going concern",
+        "going concern"
+      ],
+      "form_types": [
+        "10-K",
+        "10-Q",
+        "8-K"
+      ],
+      "confidence_boost": 0.25,
+      "materiality_boost": 15
+    },
+    {
+      "event_code": "MAJOR_CONTRACT",
+      "keywords": [
+        "material definitive agreement",
+        "multi-year contract",
+        "purchase order",
+        "awarded a contract"
+      ],
+      "form_types": [
+        "8-K"
+      ],
+      "confidence_boost": 0.18,
+      "materiality_boost": 10
+    },
+    {
+      "event_code": "MERGER_ACQUISITION",
+      "keywords": [
+        "agreement and plan of merger",
+        "merger agreement",
+        "acquisition agreement",
+        "business combination"
+      ],
+      "form_types": [
+        "8-K",
+        "S-4"
+      ],
+      "confidence_boost": 0.22,
+      "materiality_boost": 14
+    },
+    {
+      "event_code": "INSIDER_BUY",
+      "keywords": [
+        "transaction code p",
+        "open market purchase",
+        "acquired"
+      ],
+      "form_types": [
+        "4"
+      ],
+      "confidence_boost": 0.2,
+      "materiality_boost": 8
+    },
+    {
+      "event_code": "INSIDER_SELL",
+      "keywords": [
+        "transaction code s",
+        "open market sale",
+        "disposed"
+      ],
+      "form_types": [
+        "4"
+      ],
+      "confidence_boost": 0.15,
+      "materiality_boost": 5
+    },
+    {
+      "event_code": "GUIDANCE_RAISED",
+      "keywords": [
+        "raises guidance",
+        "increases outlook",
+        "expects revenue to exceed"
+      ],
+      "form_types": [
+        "8-K",
+        "10-Q"
+      ],
+      "confidence_boost": 0.18,
+      "materiality_boost": 9
+    },
+    {
+      "event_code": "GUIDANCE_CUT",
+      "keywords": [
+        "lowers guidance",
+        "reduces outlook",
+        "withdraws guidance"
+      ],
+      "form_types": [
+        "8-K",
+        "10-Q"
+      ],
+      "confidence_boost": 0.2,
+      "materiality_boost": 10
+    }
+  ]
+}
