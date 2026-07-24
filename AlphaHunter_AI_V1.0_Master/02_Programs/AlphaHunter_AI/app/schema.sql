@@ -9,6 +9,9 @@ CREATE TABLE IF NOT EXISTS stock_master (
     sector TEXT,
     industry TEXT,
     cik TEXT,
+    currency TEXT NOT NULL DEFAULT 'USD',
+    ipo_date TEXT,
+    delisted_date TEXT,
     market_cap_usd REAL,
     float_shares REAL,
     is_active INTEGER NOT NULL DEFAULT 1,
@@ -151,6 +154,171 @@ ON score_daily(score_date, net_score DESC);
 
 CREATE INDEX IF NOT EXISTS idx_signal_time
 ON trade_signal(signal_time);
+
+
+CREATE TABLE IF NOT EXISTS data_source (
+    source_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_name TEXT NOT NULL UNIQUE,
+    source_kind TEXT NOT NULL,
+    base_url TEXT,
+    vendor TEXT,
+    cost_tier TEXT NOT NULL DEFAULT 'FREE',
+    rate_limit_note TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS news_item (
+    news_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    stock_id INTEGER NOT NULL,
+    published_at TEXT NOT NULL,
+    headline TEXT NOT NULL,
+    summary TEXT,
+    source_name TEXT,
+    source_url TEXT,
+    dedupe_hash TEXT NOT NULL UNIQUE,
+    sentiment REAL CHECK (sentiment IS NULL OR sentiment BETWEEN -1 AND 1),
+    relevance_score REAL CHECK (relevance_score IS NULL OR relevance_score BETWEEN 0 AND 1),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (stock_id) REFERENCES stock_master(stock_id)
+);
+
+CREATE TABLE IF NOT EXISTS stock_feature_daily (
+    feature_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    stock_id INTEGER NOT NULL,
+    trade_date TEXT NOT NULL,
+    return_1d REAL,
+    return_5d REAL,
+    return_20d REAL,
+    volume_ratio_20d REAL,
+    volume_trend_5d REAL,
+    breakout_20d INTEGER NOT NULL DEFAULT 0 CHECK (breakout_20d IN (0,1)),
+    news_count_7d INTEGER NOT NULL DEFAULT 0,
+    positive_event_count_30d INTEGER NOT NULL DEFAULT 0,
+    insider_buy_value_90d REAL NOT NULL DEFAULT 0,
+    offering_risk_180d INTEGER NOT NULL DEFAULT 0 CHECK (offering_risk_180d IN (0,1)),
+    reverse_split_365d INTEGER NOT NULL DEFAULT 0 CHECK (reverse_split_365d IN (0,1)),
+    cash_runway_months REAL,
+    short_interest_pct REAL,
+    social_heat_ratio REAL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(stock_id, trade_date),
+    FOREIGN KEY (stock_id) REFERENCES stock_master(stock_id)
+);
+
+CREATE TABLE IF NOT EXISTS score_component (
+    component_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    stock_id INTEGER NOT NULL,
+    score_date TEXT NOT NULL,
+    model_version TEXT NOT NULL,
+    component_name TEXT NOT NULL,
+    raw_value REAL,
+    normalized_value REAL,
+    weight REAL NOT NULL,
+    points REAL NOT NULL,
+    explanation TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(stock_id, score_date, model_version, component_name),
+    FOREIGN KEY (stock_id, score_date) REFERENCES score_daily(stock_id, score_date)
+);
+
+CREATE TABLE IF NOT EXISTS signal_history (
+    signal_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    stock_id INTEGER NOT NULL,
+    signal_time TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    signal_type TEXT NOT NULL,
+    from_rating TEXT,
+    to_rating TEXT,
+    score_date TEXT,
+    model_version TEXT,
+    entry_reference_price REAL,
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(stock_id, trade_date, signal_type, model_version),
+    FOREIGN KEY (stock_id) REFERENCES stock_master(stock_id),
+    FOREIGN KEY (stock_id, score_date) REFERENCES score_daily(stock_id, score_date)
+);
+
+CREATE TABLE IF NOT EXISTS case_master (
+    case_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    stock_id INTEGER NOT NULL,
+    case_name TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    trigger_date TEXT NOT NULL,
+    end_date TEXT,
+    max_gain_pct REAL,
+    case_type TEXT NOT NULL,
+    predictability TEXT,
+    summary TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(stock_id, case_name),
+    FOREIGN KEY (stock_id) REFERENCES stock_master(stock_id)
+);
+
+CREATE TABLE IF NOT EXISTS case_event (
+    case_event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL,
+    event_id INTEGER,
+    event_date TEXT NOT NULL,
+    days_before_trigger INTEGER,
+    signal_strength INTEGER NOT NULL DEFAULT 1 CHECK (signal_strength BETWEEN 1 AND 5),
+    was_publicly_actionable INTEGER NOT NULL DEFAULT 0 CHECK (was_publicly_actionable IN (0,1)),
+    analyst_note TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (case_id) REFERENCES case_master(case_id),
+    FOREIGN KEY (event_id) REFERENCES corporate_event(event_id)
+);
+
+CREATE TABLE IF NOT EXISTS job_run (
+    job_run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_name TEXT NOT NULL,
+    started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at TEXT,
+    status TEXT NOT NULL DEFAULT 'RUNNING',
+    rows_read INTEGER NOT NULL DEFAULT 0,
+    rows_written INTEGER NOT NULL DEFAULT 0,
+    message TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS data_quality_issue (
+    issue_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_run_id INTEGER,
+    stock_id INTEGER,
+    table_name TEXT NOT NULL,
+    issue_type TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'WARN',
+    issue_date TEXT,
+    source_record TEXT,
+    message TEXT,
+    resolved INTEGER NOT NULL DEFAULT 0 CHECK (resolved IN (0,1)),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (job_run_id) REFERENCES job_run(job_run_id),
+    FOREIGN KEY (stock_id) REFERENCES stock_master(stock_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_news_stock_published
+ON news_item(stock_id, published_at);
+
+CREATE INDEX IF NOT EXISTS idx_stock_feature_daily
+ON stock_feature_daily(stock_id, trade_date);
+
+CREATE INDEX IF NOT EXISTS idx_score_component_lookup
+ON score_component(stock_id, score_date, model_version);
+
+CREATE INDEX IF NOT EXISTS idx_signal_history_time
+ON signal_history(signal_time, signal_type);
+
+CREATE INDEX IF NOT EXISTS idx_case_event_timing
+ON case_event(case_id, days_before_trigger);
+
+CREATE INDEX IF NOT EXISTS idx_job_run_status
+ON job_run(job_name, status, started_at);
+
+CREATE INDEX IF NOT EXISTS idx_data_quality_open
+ON data_quality_issue(resolved, severity, table_name);
 
 
 CREATE TABLE IF NOT EXISTS event_raw_document (
