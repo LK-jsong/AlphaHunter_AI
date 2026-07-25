@@ -53,9 +53,12 @@ CSVのサンプル行情を取り込み、スコアを再計算して候補銘�
 
 ```powershell
 python scripts/import_market_data.py --ticker VEEE --ticker MRAI --ticker NXTC --provider csv
-python scripts/recalculate_scores.py
+python scripts/update_scan_targets.py
+python scripts/recalculate_scores.py --scan-targets
 python scripts/run_daily_scan.py
 ```
+
+`sync_moomoo_universe.py` は OpenD の米国株スクリーナーを全ページ取得し、評価前に対象ユニバースとスコアを更新します。選定閾値は最高株価だけで、最低売買代金・最低時価総額・データ有効日数による除外は行いません。全候補を評価した後、スキャン履歴には評価値上位20銘柄を保存します。最高株価の初期値は `.env` の `SCAN_MAX_PRICE` で変更できます。
 
 SEC EDGARを同期する場合は、最初に`.env.example`を`.env`へコピーし、`SEC_USER_AGENT`へ実際の連絡先メールアドレスを設定してください。
 
@@ -71,6 +74,18 @@ python scripts/sync_sec_filings.py --all-active --limit 10
 python scripts/run_financial_pipeline.py
 python scripts/financial_report.py --ticker MRAI
 ```
+
+## Webダッシュボード
+
+スキャン対象リストと評価結果をブラウザで確認できます。
+
+```powershell
+python scripts/run_web.py
+```
+
+起動後に `http://127.0.0.1:8765` を開いてください。画面上で最高株価、最低売買代金、最低時価総額、データ有効日数を設定できます。「再スキャン」は画面の閾値と保存済み市場データを使って対象リストを再判定し、結果と閾値を履歴へ保存します。スキャン履歴セレクター、または評価ランキング横の `＜` `＞` から過去・最新のランキングと当時の閾値を参照できます。外部データの取得やスコア再計算は行いません。
+
+各スキャンでは同一のUTC `scan_datetime` を `scan_target`、`scan_target_change`、`scan_run`、`scan_run_result` に保存します。履歴表示は選択した `scan_run.run_id` に対応する `scan_run_result` のスナップショットを参照するため、後から最新スコアが変化しても過去画面は変わりません。
 
 ## Knowledge Graph Engine
 

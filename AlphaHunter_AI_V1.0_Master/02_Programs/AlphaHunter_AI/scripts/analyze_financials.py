@@ -16,6 +16,7 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--ticker", action="append")
     p.add_argument("--all-active", action="store_true")
+    p.add_argument("--scan-targets", action="store_true")
     p.add_argument("--as-of", default=date.today().isoformat())
     args = p.parse_args()
 
@@ -30,12 +31,21 @@ def main() -> None:
                 f"SELECT stock_id,ticker FROM stock_master WHERE ticker IN ({marks})",
                 tuple(t.upper() for t in args.ticker),
             ).fetchall()
+        elif args.scan_targets:
+            stocks = conn.execute(
+                """
+                SELECT sm.stock_id,sm.ticker
+                FROM scan_target st
+                JOIN stock_master sm ON sm.stock_id=st.stock_id
+                WHERE sm.is_active=1
+                """
+            ).fetchall()
         elif args.all_active:
             stocks = conn.execute(
                 "SELECT stock_id,ticker FROM stock_master WHERE is_active=1"
             ).fetchall()
         else:
-            raise SystemExit("Specify --ticker or --all-active")
+            raise SystemExit("Specify --ticker, --scan-targets, or --all-active")
 
     for stock in stocks:
         analyses = {}

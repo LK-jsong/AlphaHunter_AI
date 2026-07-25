@@ -10,6 +10,11 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 **/.pytest_cache/
+**/pytest-cache-files-*/
+
+# Generated release packages and local release verification
+**/03_Deliverables/
+**/.release_verify_*/
 
 # Local databases and generated reports
 *.db

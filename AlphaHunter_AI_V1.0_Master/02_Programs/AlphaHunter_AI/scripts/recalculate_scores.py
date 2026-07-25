@@ -1,3 +1,4 @@
+import argparse
 from datetime import date, datetime, timezone
 from pathlib import Path
 import sys, pandas as pd
@@ -142,10 +143,30 @@ def upsert_signal_history(
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--scan-targets",
+        action="store_true",
+        help="Evaluate only stocks in the persistent scan target list.",
+    )
+    args = parser.parse_args()
     today = date.today().isoformat()
     model_version = "market-rule-v2"
     with get_connection() as conn:
-        stocks = conn.execute("SELECT stock_id,ticker FROM stock_master WHERE is_active=1").fetchall()
+        if args.scan_targets:
+            stocks = conn.execute(
+                """
+                SELECT sm.stock_id, sm.ticker
+                FROM scan_target st
+                JOIN stock_master sm ON sm.stock_id=st.stock_id
+                WHERE sm.is_active=1
+                ORDER BY sm.ticker
+                """
+            ).fetchall()
+        else:
+            stocks = conn.execute(
+                "SELECT stock_id,ticker FROM stock_master WHERE is_active=1 ORDER BY ticker"
+            ).fetchall()
         for s in stocks:
             rows = conn.execute("""SELECT trade_date AS date,open,high,low,close,adjusted_close,volume,
               dollar_volume,volume_ratio_20d,return_1d,return_5d,return_20d,breakout_20d

@@ -30,7 +30,16 @@ def test_design_compatibility_tables_are_created():
         "case_event",
         "job_run",
         "data_quality_issue",
+        "scan_target",
+        "scan_target_change",
+        "scan_run",
+        "scan_run_result",
     }.issubset(tables)
+    for table in ("scan_target", "scan_target_change", "scan_run", "scan_run_result"):
+        columns = {
+            row["name"] for row in conn.execute(f"PRAGMA table_info({table})")
+        }
+        assert "scan_datetime" in columns
 
 
 def test_score_component_links_to_existing_score():

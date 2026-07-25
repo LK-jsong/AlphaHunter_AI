@@ -1,4 +1,5 @@
 from __future__ import annotations
+import argparse
 from datetime import date
 import sys
 from pathlib import Path
@@ -9,12 +10,17 @@ from app.db import get_connection
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--scan-targets", action="store_true")
+    args = parser.parse_args()
     today = date.today().isoformat()
     with get_connection() as conn:
+        target_join = "JOIN scan_target st ON st.stock_id=fa.stock_id" if args.scan_targets else ""
         rows = conn.execute(
-            """SELECT fa.stock_id,fa.fundamental_score,fa.cash_risk,
+            f"""SELECT fa.stock_id,fa.fundamental_score,fa.cash_risk,
                       fa.dilution_risk,fa.financial_risk_score
                FROM financial_analysis fa
+               {target_join}
                JOIN (
                  SELECT stock_id,MAX(as_of_date) AS max_as_of
                  FROM financial_analysis GROUP BY stock_id

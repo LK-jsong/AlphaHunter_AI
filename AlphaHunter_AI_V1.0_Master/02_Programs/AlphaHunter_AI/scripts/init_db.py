@@ -10,6 +10,7 @@ from app.schema_migrations import apply_schema_migrations
 
 DATA_SOURCES = [
     ("SEC_EDGAR", "filing", "https://www.sec.gov", "SEC", "FREE", "Identify with SEC_USER_AGENT; keep request rate modest."),
+    ("MOOMOO_OPEND", "market", "127.0.0.1:11111", "moomoo", "ACCOUNT", "Daily candles through the local OpenD gateway; subject to quote permissions and historical quota."),
     ("YAHOO_FINANCE", "market", "https://finance.yahoo.com", "Yahoo", "FREE", "Research use only; prefer CSV for reproducible tests."),
     ("CSV_LOCAL", "market", "data/csv", "Local", "FREE", "Deterministic local sample data."),
     ("MANUAL_RESEARCH", "event", None, "Manual", "FREE", "Hand-curated cases and events."),

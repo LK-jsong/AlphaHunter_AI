@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+import argparse
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+from pathlib import Path
+import sqlite3
+import sys
+from urllib.parse import parse_qs, urlparse
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB_ROOT = ROOT / "web"
+sys.path.insert(0, str(ROOT))
+
+from app.db import get_connection
+from app.web_dashboard import dashboard_payload, run_scan, validate_thresholds
+
+
+class DashboardHandler(BaseHTTPRequestHandler):
+    server_version = "AlphaHunterWeb/1.0"
+
+    def _json(self, payload: object, status: HTTPStatus = HTTPStatus.OK) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _serve_file(self, relative: str) -> None:
+        path = (WEB_ROOT / relative).resolve()
+        if WEB_ROOT.resolve() not in path.parents and path != WEB_ROOT.resolve():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        if not path.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        body = path.read_bytes()
+        content_type, _ = mimetypes.guess_type(path.name)
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type or "application/octet-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/health":
+            self._json({"status": "ok"})
+            return
+        if parsed.path == "/api/scan-results":
+            query = parse_qs(parsed.query)
+            as_of = query.get("as_of", [None])[0]
+            raw_run_id = query.get("run_id", [None])[0]
+            try:
+                run_id = int(raw_run_id) if raw_run_id is not None else None
+                with get_connection() as conn:
+                    payload = dashboard_payload(conn, as_of, run_id)
+                self._json(payload)
+            except (ValueError, OSError, sqlite3.Error) as exc:
+                self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        if parsed.path in {"/", "/index.html"}:
+            self._serve_file("index.html")
+            return
+        self._serve_file(parsed.path.lstrip("/"))
+
+    def do_POST(self) -> None:
+        if urlparse(self.path).path != "/api/scan-targets/refresh":
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+            if content_length > 65_536:
+                self._json({"error": "request body is too large"}, HTTPStatus.BAD_REQUEST)
+                return
+            raw_body = self.rfile.read(content_length) if content_length else b"{}"
+            values = json.loads(raw_body.decode("utf-8"))
+            if not isinstance(values, dict):
+                raise ValueError("request body must be an object")
+            thresholds = validate_thresholds(values)
+            with get_connection() as conn:
+                payload = run_scan(conn, thresholds, refresh_market=True)
+            self._json(payload)
+        except (ValueError, OSError, json.JSONDecodeError, sqlite3.Error) as exc:
+            self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+
+    def log_message(self, format: str, *args: object) -> None:
+        print(f"[web] {self.address_string()} - {format % args}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run the AlphaHunter dashboard.")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    server = ThreadingHTTPServer((args.host, args.port), DashboardHandler)
+    print(f"AlphaHunter dashboard: http://{args.host}:{args.port}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
