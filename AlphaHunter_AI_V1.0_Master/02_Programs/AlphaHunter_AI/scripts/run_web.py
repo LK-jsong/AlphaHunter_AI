@@ -15,11 +15,18 @@ WEB_ROOT = ROOT / "web"
 sys.path.insert(0, str(ROOT))
 
 from app.db import get_connection
-from app.web_dashboard import dashboard_payload, run_scan, validate_thresholds
+from app.web_dashboard import (
+    dashboard_payload,
+    run_scan,
+    scan_targets_payload,
+    signals_payload,
+    stock_detail_payload,
+    validate_thresholds,
+)
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
-    server_version = "AlphaHunterWeb/1.0"
+    server_version = "AlphaHunterWeb/1.2.0"
 
     def _json(self, payload: object, status: HTTPStatus = HTTPStatus.OK) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -60,6 +67,68 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 run_id = int(raw_run_id) if raw_run_id is not None else None
                 with get_connection() as conn:
                     payload = dashboard_payload(conn, as_of, run_id)
+                self._json(payload)
+            except (ValueError, OSError, sqlite3.Error) as exc:
+                self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        if parsed.path == "/api/scan-targets":
+            query = parse_qs(parsed.query)
+            try:
+                page = int(query.get("page", ["1"])[0])
+                page_size = int(query.get("page_size", ["50"])[0])
+                with get_connection() as conn:
+                    payload = scan_targets_payload(
+                        conn,
+                        page=page,
+                        page_size=page_size,
+                        search=query.get("search", [""])[0],
+                        status=query.get("status", ["ALL"])[0].upper(),
+                        sort=query.get("sort", ["net"])[0],
+                        direction=query.get("direction", ["desc"])[0].lower(),
+                    )
+                self._json(payload)
+            except (ValueError, OSError, sqlite3.Error) as exc:
+                self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        if parsed.path == "/api/signals":
+            query = parse_qs(parsed.query)
+            try:
+                page = int(query.get("page", ["1"])[0])
+                page_size = int(query.get("page_size", ["50"])[0])
+                with get_connection() as conn:
+                    payload = signals_payload(
+                        conn,
+                        page=page,
+                        page_size=page_size,
+                        search=query.get("search", [""])[0],
+                        signal_type=query.get("signal_type", ["ALL"])[0].upper(),
+                        status=query.get("status", ["ALL"])[0].upper(),
+                        source=query.get("source", ["ALL"])[0].upper(),
+                        sort=query.get("sort", ["signal_time"])[0],
+                        direction=query.get("direction", ["desc"])[0].lower(),
+                    )
+                self._json(payload)
+            except (ValueError, OSError, sqlite3.Error) as exc:
+                self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        path_parts = parsed.path.strip("/").split("/")
+        if (
+            len(path_parts) == 4
+            and path_parts[:2] == ["api", "stocks"]
+            and path_parts[3] == "detail"
+        ):
+            query = parse_qs(parsed.query)
+            try:
+                stock_id = int(path_parts[2])
+                days = int(query.get("days", ["90"])[0])
+                with get_connection() as conn:
+                    payload = stock_detail_payload(
+                        conn,
+                        stock_id,
+                        as_of=query.get("as_of", [None])[0],
+                        score_date=query.get("score_date", [None])[0],
+                        days=days,
+                    )
                 self._json(payload)
             except (ValueError, OSError, sqlite3.Error) as exc:
                 self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)

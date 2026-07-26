@@ -15,9 +15,9 @@
       </a>
       <nav class="nav-list">
         <a href="#dashboard"><svg aria-hidden="true"><use href="#icon-grid"/></svg><span>ダッシュボード</span></a>
-        <a href="#targets"><svg aria-hidden="true"><use href="#icon-list"/></svg><span>スキャン対象</span></a>
-        <a class="active" href="#results" aria-current="page"><svg aria-hidden="true"><use href="#icon-trend"/></svg><span>スキャン結果</span></a>
-        <a href="#signals"><svg aria-hidden="true"><use href="#icon-bell"/></svg><span>シグナル</span></a>
+        <a href="#targets" data-view="targets"><svg aria-hidden="true"><use href="#icon-list"/></svg><span>スキャン対象</span></a>
+        <a class="active" href="#results" data-view="results" aria-current="page"><svg aria-hidden="true"><use href="#icon-trend"/></svg><span>スキャン結果</span></a>
+        <a href="#signals" data-view="signals"><svg aria-hidden="true"><use href="#icon-bell"/></svg><span>シグナル</span></a>
         <a href="#settings"><svg aria-hidden="true"><use href="#icon-settings"/></svg><span>設定</span></a>
       </nav>
       <button class="collapse-button" type="button" aria-label="ナビゲーションを折りたたむ">
@@ -28,11 +28,11 @@
     <main class="main-content">
       <header class="topbar">
         <div>
-          <p class="eyebrow">DAILY MARKET SCAN</p>
-          <h1>スキャン結果</h1>
+          <p id="page-eyebrow" class="eyebrow">DAILY MARKET SCAN</p>
+          <h1 id="page-title">スキャン結果</h1>
         </div>
         <div class="top-actions">
-          <label class="history-picker">スキャン履歴
+          <label class="history-picker results-only">スキャン履歴
             <select id="history-select" aria-label="過去のスキャン結果"></select>
           </label>
           <div class="update-time"><span class="live-dot"></span><span id="updated-at">更新時刻を取得中</span></div>
@@ -42,7 +42,7 @@
         </div>
       </header>
 
-      <section class="content" id="results">
+      <section class="content view" id="results">
         <ol class="workflow" aria-label="スキャン進行状況">
           <li><span class="step-icon">1</span><div><strong>対象リスト更新</strong><small>閾値により候補を更新</small></div></li>
           <li class="connector" aria-hidden="true"></li>
@@ -119,13 +119,13 @@
           <div class="table-wrap">
             <table>
               <thead><tr>
-                <th><button type="button" data-sort="rank">順位</button></th>
-                <th><button type="button" data-sort="ticker">銘柄</button></th>
-                <th class="numeric"><button type="button" data-sort="price">株価</button></th>
-                <th class="numeric"><button type="button" data-sort="alpha">上昇期待</button></th>
-                <th class="numeric"><button type="button" data-sort="risk">リスク</button></th>
-                <th class="numeric"><button type="button" data-sort="net">総合評価</button></th>
-                <th class="numeric"><button type="button" data-sort="dollar_volume">出来高</button></th>
+                <th><button type="button" data-result-sort="rank">順位</button></th>
+                <th><button type="button" data-result-sort="ticker">銘柄</button></th>
+                <th class="numeric"><button type="button" data-result-sort="price">株価</button></th>
+                <th class="numeric"><button type="button" data-result-sort="alpha">上昇期待</button></th>
+                <th class="numeric"><button type="button" data-result-sort="risk">リスク</button></th>
+                <th class="numeric"><button type="button" data-result-sort="net">総合評価</button></th>
+                <th class="numeric"><button type="button" data-result-sort="dollar_volume">出来高</button></th>
                 <th>評価</th><th>状態</th>
               </tr></thead>
               <tbody id="results-body"></tbody>
@@ -137,6 +137,153 @@
             </div>
           </div>
           <footer class="table-footer"><span id="range-label">0 件</span><div class="pagination"><button type="button" disabled>1</button></div></footer>
+        </section>
+      </section>
+
+      <section class="content view" id="targets" hidden>
+        <div class="summary-grid" aria-label="スキャン対象集計">
+          <article class="summary-card cyan"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-users"/></svg></div><div><span>現在の対象</span><strong id="target-summary-total">—</strong><small>スキャン対象銘柄</small></div></article>
+          <article class="summary-card green"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-plus"/></svg></div><div><span>新規</span><strong id="target-summary-new">—</strong><small>最新スキャンで追加</small></div></article>
+          <article class="summary-card blue"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-list"/></svg></div><div><span>継続</span><strong id="target-summary-continuing">—</strong><small>前回から継続</small></div></article>
+          <article class="summary-card blue"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-check"/></svg></div><div><span>評価済み</span><strong id="target-summary-evaluated">—</strong><small>スコアデータあり</small></div></article>
+        </div>
+
+        <section class="results-panel" aria-labelledby="targets-title">
+          <form id="target-search-form" class="filters target-filters">
+            <div>
+              <p class="eyebrow">CURRENT UNIVERSE</p>
+              <h2 id="targets-title">スキャン対象一覧</h2>
+            </div>
+            <div class="filter-controls">
+              <label>状態
+                <select id="target-status-filter" aria-label="対象の状態">
+                  <option value="ALL">すべて</option>
+                  <option value="NEW">新規</option>
+                  <option value="CONTINUING">継続</option>
+                </select>
+              </label>
+              <label class="search-box target-search-box" aria-label="対象銘柄検索">
+                <svg aria-hidden="true"><use href="#icon-search"/></svg>
+                <input id="target-search" type="search" placeholder="ティッカー・会社名を検索" autocomplete="off">
+              </label>
+              <button class="secondary-button" type="submit">検索</button>
+            </div>
+          </form>
+
+          <div class="panel-heading target-panel-heading">
+            <div><p class="eyebrow">ELIGIBLE STOCKS</p><h2>現在の対象銘柄</h2></div>
+            <span id="target-result-count">0 銘柄</span>
+          </div>
+          <div class="table-wrap">
+            <table class="targets-table">
+              <thead><tr>
+                <th><button type="button" data-target-sort="ticker">銘柄</button></th>
+                <th><button type="button" data-target-sort="company_name">会社名</button></th>
+                <th>市場</th>
+                <th class="numeric"><button type="button" data-target-sort="price">株価</button></th>
+                <th class="numeric"><button type="button" data-target-sort="dollar_volume">流動性</button></th>
+                <th class="numeric"><button type="button" data-target-sort="net">総合評価</button></th>
+                <th><button type="button" data-target-sort="rating">評価</button></th>
+                <th>状態</th>
+                <th><button type="button" data-target-sort="added_date">追加日</button></th>
+                <th><button type="button" data-target-sort="last_qualified_date">最終適格日</button></th>
+              </tr></thead>
+              <tbody id="targets-body"></tbody>
+            </table>
+            <div id="targets-empty-state" class="empty-state" hidden>
+              <div class="empty-icon"><svg aria-hidden="true"><use href="#icon-search"/></svg></div>
+              <h3>条件に一致する対象銘柄がありません</h3>
+              <p>検索条件または状態フィルターを変更してください。</p>
+            </div>
+          </div>
+          <footer class="table-footer">
+            <span id="target-range-label">0 件</span>
+            <div class="pagination target-pagination">
+              <button id="target-previous-page" type="button" aria-label="前のページ">＜</button>
+              <span id="target-page-label">1 / 1</span>
+              <button id="target-next-page" type="button" aria-label="次のページ">＞</button>
+            </div>
+          </footer>
+        </section>
+      </section>
+
+      <section class="content view" id="signals" hidden>
+        <div class="summary-grid" aria-label="シグナル集計">
+          <article class="summary-card cyan"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-bell"/></svg></div><div><span>全シグナル</span><strong id="signal-summary-total">—</strong><small>保存済みシグナル</small></div></article>
+          <article class="summary-card blue"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-info"/></svg></div><div><span>未処理</span><strong id="signal-summary-open">—</strong><small>OPEN状態</small></div></article>
+          <article class="summary-card green"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-trend"/></svg></div><div><span>上昇・注目</span><strong id="signal-summary-positive">—</strong><small>昇格・新規候補</small></div></article>
+          <article class="summary-card red"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-minus"/></svg></div><div><span>リスク</span><strong id="signal-summary-risk">—</strong><small>降格・警告</small></div></article>
+        </div>
+
+        <section class="results-panel" aria-labelledby="signals-title">
+          <form id="signal-search-form" class="filters signal-filters">
+            <div>
+              <p class="eyebrow">SIGNAL MONITOR</p>
+              <h2 id="signals-title">シグナル一覧</h2>
+            </div>
+            <div class="filter-controls signal-filter-controls">
+              <label>生成元
+                <select id="signal-source-filter" aria-label="シグナル生成元">
+                  <option value="ALL">すべて</option>
+                  <option value="HISTORY">評価変化</option>
+                  <option value="TRADE">日次スキャン</option>
+                </select>
+              </label>
+              <label>種別
+                <select id="signal-type-filter" aria-label="シグナル種別">
+                  <option value="ALL">すべて</option>
+                </select>
+              </label>
+              <label>状態
+                <select id="signal-status-filter" aria-label="シグナル状態">
+                  <option value="ALL">すべて</option>
+                  <option value="OPEN">OPEN</option>
+                  <option value="CLOSED">CLOSED</option>
+                </select>
+              </label>
+              <label class="search-box signal-search-box" aria-label="シグナル銘柄検索">
+                <svg aria-hidden="true"><use href="#icon-search"/></svg>
+                <input id="signal-search" type="search" placeholder="ティッカー・会社名を検索" autocomplete="off">
+              </label>
+              <button class="secondary-button" type="submit">検索</button>
+            </div>
+          </form>
+
+          <div class="panel-heading signal-panel-heading">
+            <div><p class="eyebrow">LATEST SIGNALS</p><h2>保存済みシグナル</h2></div>
+            <span id="signal-result-count">0 件</span>
+          </div>
+          <div class="table-wrap">
+            <table class="signals-table">
+              <thead><tr>
+                <th><button type="button" data-signal-sort="signal_time">発生日時</button></th>
+                <th><button type="button" data-signal-sort="ticker">銘柄</button></th>
+                <th><button type="button" data-signal-sort="signal_type">種別</button></th>
+                <th>評価変化</th>
+                <th class="numeric">上昇期待</th>
+                <th class="numeric">リスク</th>
+                <th class="numeric"><button type="button" data-signal-sort="net">総合評価</button></th>
+                <th class="numeric">基準価格</th>
+                <th><button type="button" data-signal-sort="status">状態</button></th>
+                <th>生成元</th>
+                <th>理由</th>
+              </tr></thead>
+              <tbody id="signals-body"></tbody>
+            </table>
+            <div id="signals-empty-state" class="empty-state" hidden>
+              <div class="empty-icon"><svg aria-hidden="true"><use href="#icon-bell"/></svg></div>
+              <h3>保存済みシグナルがありません</h3>
+              <p>評価更新または日次スキャンでシグナルを保存すると、ここに表示されます。</p>
+            </div>
+          </div>
+          <footer class="table-footer">
+            <span id="signal-range-label">0 件</span>
+            <div class="pagination signal-pagination">
+              <button id="signal-previous-page" type="button" aria-label="前のシグナルページ">＜</button>
+              <span id="signal-page-label">1 / 1</span>
+              <button id="signal-next-page" type="button" aria-label="次のシグナルページ">＞</button>
+            </div>
+          </footer>
         </section>
       </section>
     </main>
