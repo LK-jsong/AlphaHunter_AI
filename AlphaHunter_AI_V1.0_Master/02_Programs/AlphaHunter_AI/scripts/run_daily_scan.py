@@ -101,24 +101,43 @@ def load_scan_rows(conn, args: argparse.Namespace):
 
 def save_trade_signals(conn, rows, args: argparse.Namespace) -> int:
     signal_time = f"{args.as_of}T00:00:00+00:00"
+    current_stock_ids = [int(row["stock_id"]) for row in rows]
+    if current_stock_ids:
+        placeholders = ",".join("?" for _ in current_stock_ids)
+        conn.execute(
+            f"""
+            UPDATE trade_signal SET status='SUPERSEDED'
+            WHERE date(signal_time)=date(?) AND signal_type LIKE 'SCAN_%'
+              AND status='OPEN' AND stock_id NOT IN ({placeholders})
+            """,
+            (signal_time, *current_stock_ids),
+        )
     written = 0
     for row in rows:
         signal_type = f"SCAN_{row['rating']}"
+        reason = (
+            f"Scan {args.as_of}: alpha>={args.min_alpha}, risk<={args.max_risk}, "
+            f"net>={args.min_net}; score_date={row['score_date']}, "
+            f"market_date={row['market_date']}."
+        )
         exists = conn.execute(
             """
-            SELECT 1 FROM trade_signal
+            SELECT signal_id FROM trade_signal
             WHERE stock_id=? AND signal_type=? AND date(signal_time)=date(?)
             LIMIT 1
             """,
             (row["stock_id"], signal_type, signal_time),
         ).fetchone()
         if exists:
+            conn.execute(
+                """
+                UPDATE trade_signal
+                SET alpha_score=?,risk_score=?,trigger_reason=?,status='OPEN'
+                WHERE signal_id=?
+                """,
+                (row["alpha_score"], row["risk_score"], reason, exists["signal_id"]),
+            )
             continue
-        reason = (
-            f"Scan {args.as_of}: alpha>={args.min_alpha}, risk<={args.max_risk}, "
-            f"net>={args.min_net}; score_date={row['score_date']}, "
-            f"market_date={row['market_date']}."
-        )
         conn.execute(
             """
             INSERT INTO trade_signal(

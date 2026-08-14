@@ -1,0 +1,42 @@
+{
+  "version": "1.0",
+  "signal_rules": {
+    "min_alpha_score": 20,
+    "max_risk_score": 65,
+    "min_net_score": 5,
+    "min_similarity": 0,
+    "min_feature_coverage": 0.2,
+    "min_dollar_volume": 0,
+    "max_entry_price": 100.0,
+    "max_daily_candidates": 20
+  },
+  "forward_windows": [
+    1,
+    5,
+    10,
+    20,
+    30
+  ],
+  "success_thresholds": [
+    0.2,
+    0.5,
+    1.0
+  ],
+  "costs": {
+    "commission_bps": 0.0,
+    "slippage_bps": 25.0
+  },
+  "portfolio": {
+    "initial_capital": 100000,
+    "max_positions": 10,
+    "position_size_pct": 0.15,
+    "entry_ratings": [
+      "WATCH",
+      "TRIAL",
+      "FOCUS"
+    ],
+    "holding_days": 10,
+    "stop_loss_pct": 0.08,
+    "take_profit_pct": 0.35
+  }
+}

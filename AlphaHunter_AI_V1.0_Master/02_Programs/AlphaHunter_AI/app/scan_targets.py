@@ -59,18 +59,30 @@ def update_scan_targets(
         WITH latest_market_date AS (
             SELECT stock_id, MAX(trade_date) AS trade_date
             FROM stock_daily
-            WHERE trade_date <= ?
+            WHERE trade_date <= ? AND is_final=1
+            GROUP BY stock_id
+        ),
+        latest_snapshot AS (
+            SELECT stock_id, MAX(snapshot_time) AS snapshot_time
+            FROM market_snapshot
+            WHERE datetime(snapshot_time) <= datetime(?)
             GROUP BY stock_id
         )
         SELECT sm.stock_id, sm.ticker, sm.market_cap_usd, sm.is_active,
-               sm.delisted_date, sd.trade_date, sd.close, sd.dollar_volume
+               sm.delisted_date,
+               COALESCE(ms.quote_date, sd.trade_date) AS trade_date,
+               COALESCE(ms.price, sd.adjusted_close, sd.close) AS close,
+               COALESCE(ms.dollar_volume, sd.dollar_volume, 0) AS dollar_volume
         FROM stock_master sm
         LEFT JOIN latest_market_date lm ON lm.stock_id=sm.stock_id
         LEFT JOIN stock_daily sd
           ON sd.stock_id=lm.stock_id AND sd.trade_date=lm.trade_date
+        LEFT JOIN latest_snapshot ls ON ls.stock_id=sm.stock_id
+        LEFT JOIN market_snapshot ms
+          ON ms.stock_id=ls.stock_id AND ms.snapshot_time=ls.snapshot_time
         ORDER BY sm.ticker
         """,
-        (as_of,),
+        (as_of, scan_datetime),
     ).fetchall()
 
     qualified: dict[int, sqlite3.Row] = {}

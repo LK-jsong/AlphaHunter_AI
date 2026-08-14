@@ -5,7 +5,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app.db import get_connection
-from app.event_engine import EventTaxonomy, RuleEventClassifier, score_event
+from app.event_engine import build_event_classifier, score_event
 
 def main():
     p = argparse.ArgumentParser()
@@ -21,9 +21,7 @@ def main():
     a = p.parse_args()
 
     text = Path(a.file).read_text(encoding="utf-8", errors="ignore")
-    taxonomy = EventTaxonomy(ROOT / "config/events/event_taxonomy.json")
-    classifier = RuleEventClassifier(taxonomy, ROOT / "config/events/event_rules.json")
-    candidates = classifier.classify(text, a.source_type, a.form_type)
+    classifier = build_event_classifier()
 
     with get_connection() as conn:
         stock = conn.execute("SELECT stock_id FROM stock_master WHERE ticker=?", (a.ticker.upper(),)).fetchone()
@@ -40,6 +38,10 @@ def main():
             a.published_at, a.available_time, a.source_url, a.title, text, digest
         ))
         document_id = cur.fetchone()[0]
+        candidates = classifier.classify(
+            text, a.source_type, a.form_type,
+            conn=conn, document_id=document_id,
+        )
 
         for c in candidates:
             repeat = conn.execute("""SELECT COUNT(*) FROM event_intelligence
@@ -51,17 +53,27 @@ def main():
             conn.execute("""INSERT INTO event_intelligence(
                 stock_id,document_id,event_code,category_code,polarity,signed_score,
                 confidence,materiality_score,severity,repeat_count_30d,event_time,
-                available_time,title,summary,evidence_json,explanation
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                available_time,title,summary,evidence_json,explanation,
+                model_version,classification_method,review_status,ai_request_id
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(stock_id,document_id,event_code) DO UPDATE SET
                 signed_score=excluded.signed_score,confidence=excluded.confidence,
                 materiality_score=excluded.materiality_score,severity=excluded.severity,
-                repeat_count_30d=excluded.repeat_count_30d,explanation=excluded.explanation
+                repeat_count_30d=excluded.repeat_count_30d,
+                evidence_json=excluded.evidence_json,
+                explanation=excluded.explanation,
+                model_version=excluded.model_version,
+                classification_method=excluded.classification_method,
+                review_status=excluded.review_status,
+                ai_request_id=excluded.ai_request_id
             """, (
                 stock["stock_id"], document_id, c.event_code, c.category_code, c.polarity,
                 d.signed_score, d.confidence, d.materiality_score, d.severity, repeat,
                 a.published_at, a.available_time, c.title, c.summary,
-                json.dumps(c.evidence or [], ensure_ascii=False), d.explanation
+                json.dumps(c.evidence or [], ensure_ascii=False), d.explanation,
+                c.model_version,c.classification_method,
+                "REVIEW_REQUIRED" if c.requires_review else "AUTO_ACCEPTED",
+                c.ai_request_id,
             ))
             print(json.dumps({**c.to_dict(), **d.__dict__, "repeat_count_30d": repeat}, ensure_ascii=False))
     if not candidates:

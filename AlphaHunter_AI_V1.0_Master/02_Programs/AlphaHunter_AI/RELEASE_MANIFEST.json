@@ -1,33 +1,78 @@
 {
   "product": "AlphaHunter AI",
-  "version": "1.2.0",
-  "release_date": "2026-07-26",
+  "version": "1.4.0",
+  "release_date": "2026-08-03",
   "market_data_provider": "moomoo OpenD with Yahoo Finance fallback",
   "opend_endpoint": "127.0.0.1:11111",
+  "web_ports": {
+    "development": 8765,
+    "release": 8766
+  },
+  "implemented_steps": [1, 2, 3, 4, 5, 6],
   "database": {
-    "state": "dashboard_lists_details_and_external_chart_verified",
-    "stock_master_rows": 8862,
-    "stock_daily_rows": 13034,
-    "scan_target_rows": 3799,
-    "score_daily_rows": 12661,
-    "scan_run_rows": 6,
-    "scan_run_result_rows": 66,
-    "signal_history_rows": 0,
-    "trade_signal_rows": 0,
+    "state": "steps_1_through_6_verified",
+    "stock_master_rows": 9374,
+    "stock_daily_rows": 113219,
+    "scan_target_rows": 5621,
+    "score_daily_rows": 44413,
+    "scan_run_rows": 7,
+    "scan_run_result_rows": 140,
+    "news_item_rows": 1146,
+    "event_intelligence_rows": 93,
+    "signal_history_rows": 582,
+    "trade_signal_rows": 40,
+    "signal_outcome_horizon_rows": 0,
+    "signal_validation_summary_rows": 3,
     "integrity_check": "ok"
   },
+  "pipeline": {
+    "latest_pipeline_run_id": 3,
+    "latest_pipeline_status": "SUCCESS",
+    "full_pipeline_run_id": 2,
+    "full_pipeline_status": "PARTIAL",
+    "full_pipeline_note": "OpenD daily-history quota; data retained and later stages completed",
+    "windows_task": "AlphaHunter AI Daily Pipeline",
+    "windows_task_state": "Ready",
+    "windows_task_schedule": "Daily 08:00",
+    "windows_task_constraints": [
+      "interactive-logon-only",
+      "does-not-start-on-battery"
+    ],
+    "conditional_stages": [
+      "SEC_FILINGS",
+      "FINANCIAL_FACTS",
+      "FINANCIAL_ANALYSIS",
+      "FINANCIAL_SCORING"
+    ],
+    "future_stages": [
+      "REPORTS",
+      "NOTIFICATIONS"
+    ]
+  },
   "verification": {
-    "automated_tests": 43,
+    "automated_tests": 111,
     "automated_tests_status": "passed",
+    "database_integrity": "ok",
+    "backup_integrity": "ok",
     "web_health": "ok",
     "web_scan_targets": "passed",
-    "web_signals": "passed_empty_state",
+    "web_signals": "passed",
     "web_stock_detail": "passed",
-    "external_price_chart": "passed",
     "web_top20": "passed",
-    "latest_run_id": 6,
-    "latest_run_max_price": 10.0,
-    "latest_run_target_count": 3799,
+    "web_news_24h": "passed",
+    "web_rescan_progress": "passed",
+    "release_port": 8766,
+    "development_port": 8765,
+    "portable_start_batch": "passed",
+    "latest_run_id": 19,
+    "latest_run_status": "COMPLETED",
+    "latest_run_target_count": 5621,
     "latest_run_result_count": 20
+  },
+  "package": {
+    "format": "zip",
+    "includes_database_snapshot": true,
+    "excludes_secrets": true,
+    "excludes_caches_and_database_journals": true
   }
 }

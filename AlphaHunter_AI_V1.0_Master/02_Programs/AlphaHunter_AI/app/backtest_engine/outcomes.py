@@ -8,26 +8,37 @@ def forward_outcome(
     horizon_days: int,
     slippage_bps: float = 0.0,
     commission_bps: float = 0.0,
+    as_of_date: str | None = None,
 ) -> ForwardOutcome | None:
+    as_of_filter = " AND trade_date<=?" if as_of_date else ""
+    entry_params: tuple = (stock_id, signal_date, as_of_date) if as_of_date else (stock_id, signal_date)
     entry = conn.execute(
-        """SELECT trade_date,open,close FROM stock_daily
-           WHERE stock_id=? AND trade_date>?
-           ORDER BY trade_date LIMIT 1""",
-        (stock_id, signal_date),
+        f"""SELECT trade_date,open,close FROM stock_daily
+            WHERE stock_id=? AND trade_date>?
+              AND COALESCE(is_final,1)=1{as_of_filter}
+            ORDER BY trade_date LIMIT 1""",
+        entry_params,
     ).fetchone()
     if not entry:
         return None
 
+    row_params: tuple = (
+        (stock_id, entry["trade_date"], as_of_date, horizon_days)
+        if as_of_date else (stock_id, entry["trade_date"], horizon_days)
+    )
     rows = conn.execute(
-        """SELECT trade_date,open,high,low,close FROM stock_daily
-           WHERE stock_id=? AND trade_date>=?
-           ORDER BY trade_date LIMIT ?""",
-        (stock_id, entry["trade_date"], horizon_days),
+        f"""SELECT trade_date,open,high,low,close FROM stock_daily
+            WHERE stock_id=? AND trade_date>=?
+              AND COALESCE(is_final,1)=1{as_of_filter}
+            ORDER BY trade_date LIMIT ?""",
+        row_params,
     ).fetchall()
-    if not rows:
+    if len(rows) < horizon_days:
         return None
 
     entry_price = float(entry["open"] or entry["close"])
+    if entry_price <= 0:
+        return None
     entry_price *= 1 + slippage_bps / 10000.0
     exit_row = rows[-1]
     exit_price = float(exit_row["close"]) * (1 - slippage_bps / 10000.0)

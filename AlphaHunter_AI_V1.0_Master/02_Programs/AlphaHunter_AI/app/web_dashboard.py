@@ -1,19 +1,30 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+import json
 import math
 import sqlite3
 import threading
 import time
+from typing import Callable
 
 from app.config import settings
+from app.extreme_move import generate_extreme_move_alerts
 from app.market_data import (
     MarketDataError,
     MoomooOpenDProvider,
+    OperationCancelled,
     YahooFinanceProvider,
 )
 from app.moomoo_universe import sync_us_universe
-from app.scan_targets import ScanThresholds, update_scan_targets
+from app.news_intelligence import (
+    NewsSyncResult,
+    information_source_status,
+    sync_candidate_news,
+)
+from app.opend_process import ensure_opend_running
+from app.scan_targets import ScanTargetUpdate, ScanThresholds, update_scan_targets
+from app.score_engine import recalculate_stock_score
 from app.schema_migrations import apply_schema_migrations
 
 
@@ -38,12 +49,118 @@ def validate_thresholds(values: dict) -> ScanThresholds:
 
     defaults = default_thresholds()
     raw_max = values.get("max_price", defaults.max_price)
-    max_price = None if raw_max in {None, ""} else numeric("max_price", 0)
+    max_price = (
+        defaults.max_price
+        if raw_max in {None, ""}
+        else numeric("max_price", 0)
+    )
     return ScanThresholds(max_price=max_price)
 
 
 def _threshold_dict(thresholds: ScanThresholds) -> dict:
     return {"max_price": thresholds.max_price}
+
+
+class MarketRefreshDecisionRequired(MarketDataError):
+    def __init__(self, message: str, metadata: dict):
+        super().__init__(message)
+        self.metadata = metadata
+
+
+def stored_market_freshness(
+    conn: sqlite3.Connection, as_of: str | None = None
+) -> dict:
+    as_of_date = date.fromisoformat(as_of or date.today().isoformat())
+    row = conn.execute(
+        """
+        SELECT MAX(market_date) FROM (
+            SELECT MAX(ms.quote_date) AS market_date
+            FROM market_snapshot ms JOIN scan_target st ON st.stock_id=ms.stock_id
+            WHERE date(ms.quote_date) <= date(?)
+            UNION ALL
+            SELECT MAX(sd.trade_date) AS market_date
+            FROM stock_daily sd JOIN scan_target st ON st.stock_id=sd.stock_id
+            WHERE sd.is_final=1 AND date(sd.trade_date) <= date(?)
+        )
+        """,
+        (as_of_date.isoformat(), as_of_date.isoformat()),
+    ).fetchone()
+    latest = date.fromisoformat(row[0]) if row and row[0] else None
+    age = None
+    if latest:
+        cursor = latest
+        age = 0
+        while cursor < as_of_date:
+            cursor += timedelta(days=1)
+            if cursor.weekday() < 5:
+                age += 1
+    usable = age is not None and age <= settings.stored_market_max_age_days
+    return {
+        "latest_market_date": latest.isoformat() if latest else None,
+        "business_days_old": age,
+        "fresh": age is not None and age <= settings.stored_market_fresh_days,
+        "usable": usable,
+        "max_age_days": settings.stored_market_max_age_days,
+    }
+
+
+def refresh_scan_targets_from_yahoo(
+    conn: sqlite3.Connection,
+    as_of: str,
+    snapshot_time: str,
+    cancel_check: Callable[[], bool] | None = None,
+) -> dict:
+    provider = YahooFinanceProvider()
+    rows = conn.execute(
+        """SELECT sm.stock_id,sm.ticker FROM scan_target st
+           JOIN stock_master sm ON sm.stock_id=st.stock_id
+           ORDER BY COALESCE((SELECT MAX(net_score) FROM score_daily sd
+                              WHERE sd.stock_id=sm.stock_id),-1) DESC,sm.ticker
+           LIMIT ?""",
+        (settings.yahoo_fallback_target_limit,),
+    ).fetchall()
+    updated = 0
+    errors: list[str] = []
+    for stock in rows:
+        if cancel_check and cancel_check():
+            raise OperationCancelled("Scan cancelled by user.")
+        try:
+            frame = provider.history(str(stock["ticker"]), "14d")
+            frame = frame[frame["date"] <= as_of].tail(2)
+            if frame.empty:
+                raise MarketDataError("no price at or before scan date")
+            latest = frame.iloc[-1]
+            previous = frame.iloc[-2] if len(frame) > 1 else None
+            close = float(latest["close"])
+            volume = float(latest["volume"])
+            conn.execute(
+                """
+                INSERT INTO market_snapshot(
+                    stock_id,snapshot_time,quote_date,price,previous_close,
+                    open,high,low,volume,dollar_volume,volume_ratio,data_source
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(stock_id,snapshot_time) DO UPDATE SET
+                    quote_date=excluded.quote_date,price=excluded.price,
+                    previous_close=excluded.previous_close,open=excluded.open,
+                    high=excluded.high,low=excluded.low,volume=excluded.volume,
+                    dollar_volume=excluded.dollar_volume,data_source=excluded.data_source
+                """,
+                (
+                    stock["stock_id"], snapshot_time, str(latest["date"]), close,
+                    float(previous["close"]) if previous is not None else None,
+                    float(latest["open"]), float(latest["high"]), float(latest["low"]),
+                    volume, close * volume, 0.0, "yahoo-fallback",
+                ),
+            )
+            updated += 1
+        except (MarketDataError, OSError, ValueError, KeyError) as exc:
+            errors.append(f"{stock['ticker']}: {exc}")
+    if not updated:
+        raise MarketDataError(
+            "Yahoo fallback could not update any current scan target. "
+            + (errors[0] if errors else "No scan targets are available.")
+        )
+    return {"requested": len(rows), "updated": updated, "failed": len(errors), "errors": errors[:10]}
 
 
 def _scan_history(conn: sqlite3.Connection) -> list[dict]:
@@ -56,13 +173,14 @@ def _scan_history(conn: sqlite3.Connection) -> list[dict]:
             "target_count": row["target_count"],
             "added_count": row["added_count"],
             "removed_count": row["removed_count"],
+            "status": row["status"],
         }
         for row in conn.execute(
             """
             SELECT run_id, scan_date, scan_datetime, completed_at, target_count,
-                   added_count, removed_count
+                   added_count, removed_count, status
             FROM scan_run
-            WHERE status='COMPLETED'
+            WHERE status IN ('COMPLETED','PARTIAL')
             ORDER BY scan_datetime DESC, run_id DESC
             LIMIT 100
             """
@@ -70,16 +188,37 @@ def _scan_history(conn: sqlite3.Connection) -> list[dict]:
     ]
 
 
-def _live_results(conn: sqlite3.Connection, as_of: str) -> list[dict]:
+def _live_results(
+    conn: sqlite3.Connection,
+    as_of: str,
+    as_of_time: str | None = None,
+) -> list[dict]:
+    snapshot_cutoff = as_of_time or f"{as_of}T23:59:59+00:00"
     rows = conn.execute(
         """
         WITH latest_score_date AS (
             SELECT stock_id, MAX(score_date) AS score_date
             FROM score_daily WHERE score_date <= ? GROUP BY stock_id
         ),
-        latest_market_date AS (
-            SELECT stock_id, MAX(trade_date) AS trade_date
-            FROM stock_daily WHERE trade_date <= ? GROUP BY stock_id
+        ranked_market AS (
+            SELECT stock_id, trade_date,
+                   COALESCE(adjusted_close, close) AS close, dollar_volume,
+                   LAG(COALESCE(adjusted_close, close)) OVER (
+                       PARTITION BY stock_id ORDER BY trade_date
+                   ) AS previous_close,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY stock_id ORDER BY trade_date DESC
+                   ) AS row_no
+            FROM stock_daily
+            WHERE trade_date <= ?
+              AND COALESCE(adjusted_close, close) IS NOT NULL
+              AND is_final=1
+        ),
+        latest_snapshot AS (
+            SELECT stock_id, MAX(snapshot_time) AS snapshot_time
+            FROM market_snapshot
+            WHERE datetime(snapshot_time) <= datetime(?)
+            GROUP BY stock_id
         ),
         latest_warning AS (
             SELECT ce.stock_id, ce.event_type
@@ -99,25 +238,40 @@ def _live_results(conn: sqlite3.Connection, as_of: str) -> list[dict]:
                st.scan_datetime,
                st.reference_trade_date, st.reference_price,
                st.reference_dollar_volume,
-               sm.ticker, sm.company_name, sm.exchange, sm.is_active,
+               sm.ticker, sm.company_name, sm.exchange,
+               COALESCE(
+                   NULLIF(sm.industry, ''), NULLIF(sm.sector, ''), '未分類'
+               ) AS industry,
+               sm.is_active,
                sm.delisted_date,
                sd.score_date, sd.alpha_score, sd.risk_score, sd.net_score,
                sd.rating, sd.explanation,
-               md.trade_date AS market_date, md.close, md.dollar_volume,
+               COALESCE(ms.quote_date, md.trade_date) AS market_date,
+               COALESCE(ms.price, md.close) AS close,
+               COALESCE(ms.previous_close, md.previous_close) AS previous_close,
+               COALESCE(ms.dollar_volume, md.dollar_volume) AS dollar_volume,
+               ema.risk_score AS extreme_move_risk_score,
+               ema.risk_level AS extreme_move_risk_level,
+               ema.upside_score, ema.direction_label,
+               ema.predicted_for_date, ema.factors_json,
                lw.event_type AS latest_warning
         FROM scan_target st
         JOIN stock_master sm ON sm.stock_id=st.stock_id
         LEFT JOIN latest_score_date ls ON ls.stock_id=st.stock_id
         LEFT JOIN score_daily sd
           ON sd.stock_id=ls.stock_id AND sd.score_date=ls.score_date
-        LEFT JOIN latest_market_date lm ON lm.stock_id=st.stock_id
-        LEFT JOIN stock_daily md
-          ON md.stock_id=lm.stock_id AND md.trade_date=lm.trade_date
+        LEFT JOIN ranked_market md
+          ON md.stock_id=st.stock_id AND md.row_no=1
+        LEFT JOIN latest_snapshot lms ON lms.stock_id=st.stock_id
+        LEFT JOIN market_snapshot ms
+          ON ms.stock_id=lms.stock_id AND ms.snapshot_time=lms.snapshot_time
+        LEFT JOIN extreme_move_alert ema
+          ON ema.stock_id=st.stock_id AND ema.alert_date=?
         LEFT JOIN latest_warning lw ON lw.stock_id=st.stock_id
         ORDER BY COALESCE(sd.net_score, -1) DESC, sm.ticker
         LIMIT ?
         """,
-        (as_of, as_of, as_of, settings.top_n),
+        (as_of, as_of, snapshot_cutoff, as_of, as_of, settings.top_n),
     ).fetchall()
     results = []
     for index, row in enumerate(rows, start=1):
@@ -130,10 +284,35 @@ def _live_results(conn: sqlite3.Connection, as_of: str) -> list[dict]:
                 "ticker": row["ticker"],
                 "company_name": row["company_name"] or row["ticker"],
                 "exchange": row["exchange"] or "-",
+                "industry": row["industry"],
                 "price": _number(row["close"], _number(row["reference_price"])),
+                "previous_close": (
+                    float(row["previous_close"])
+                    if row["previous_close"] is not None else None
+                ),
+                "price_change": (
+                    _number(row["close"]) - _number(row["previous_close"])
+                    if row["close"] is not None and row["previous_close"] is not None
+                    else None
+                ),
+                "price_change_pct": (
+                    (_number(row["close"]) - _number(row["previous_close"]))
+                    / _number(row["previous_close"]) * 100
+                    if row["close"] is not None
+                    and row["previous_close"] not in (None, 0)
+                    else None
+                ),
                 "alpha": _number(row["alpha_score"]),
                 "risk": _number(row["risk_score"]),
                 "net": _number(row["net_score"]),
+                "extreme_move_risk_score": row["extreme_move_risk_score"],
+                "extreme_move_risk_level": (
+                    row["extreme_move_risk_level"] or "NORMAL"
+                ),
+                "upside_score": row["upside_score"],
+                "direction_label": row["direction_label"] or "NEUTRAL",
+                "predicted_for_date": row["predicted_for_date"],
+                "extreme_move_factors": json.loads(row["factors_json"] or "[]"),
                 "dollar_volume": _number(
                     row["dollar_volume"],
                     _number(row["reference_dollar_volume"]),
@@ -173,7 +352,19 @@ def _snapshot_payload(
             "ticker": row["ticker"],
             "company_name": row["company_name"],
             "exchange": row["exchange"],
+            "industry": row["industry"],
             "price": row["price"],
+            "previous_close": row["previous_close"],
+            "price_change": row["price_change"],
+            "price_change_pct": row["price_change_pct"],
+            "extreme_move_risk_score": row["extreme_move_risk_score"],
+            "extreme_move_risk_level": row["extreme_move_risk_level"] or "NORMAL",
+            "upside_score": row["upside_score"],
+            "direction_label": row["direction_label"] or "NEUTRAL",
+            "predicted_for_date": row["predicted_for_date"],
+            "extreme_move_factors": json.loads(
+                row["extreme_move_factors_json"] or "[]"
+            ),
             "alpha": row["alpha_score"],
             "risk": row["risk_score"],
             "net": row["net_score"],
@@ -208,6 +399,7 @@ def _snapshot_payload(
             "evaluated": run["evaluated_count"],
         },
         "thresholds": {"max_price": run["max_price"]},
+        "configured_thresholds": _threshold_dict(default_thresholds()),
         "results": results,
         "history": histories,
         "is_historical": bool(histories and run["run_id"] != histories[0]["run_id"]),
@@ -221,10 +413,11 @@ def dashboard_payload(
 ) -> dict:
     as_of = as_of or date.today().isoformat()
     apply_schema_migrations(conn)
+    conn.commit()
     histories = _scan_history(conn)
     if run_id is not None:
         run = conn.execute(
-            "SELECT * FROM scan_run WHERE run_id=? AND status='COMPLETED'",
+            "SELECT * FROM scan_run WHERE run_id=? AND status IN ('COMPLETED','PARTIAL')",
             (run_id,),
         ).fetchone()
         if not run:
@@ -260,6 +453,7 @@ def dashboard_payload(
             "evaluated": sum(1 for row in results if row["score_date"]),
         },
         "thresholds": _threshold_dict(default_thresholds()),
+        "configured_thresholds": _threshold_dict(default_thresholds()),
         "results": results,
         "history": [],
         "is_historical": False,
@@ -290,8 +484,24 @@ def scan_targets_payload(
     sort_columns = {
         "ticker": "sm.ticker COLLATE NOCASE",
         "company_name": "COALESCE(sm.company_name, sm.ticker) COLLATE NOCASE",
-        "price": "COALESCE(md.close, st.reference_price, 0)",
-        "dollar_volume": "COALESCE(md.dollar_volume, st.reference_dollar_volume, 0)",
+        "industry": "COALESCE(sm.industry, sm.sector, '') COLLATE NOCASE",
+        "price": "COALESCE(ms.price, md.close, st.reference_price, 0)",
+        "price_change": (
+            "COALESCE(ms.price, md.close, st.reference_price, 0) - "
+            "COALESCE(ms.previous_close, md.previous_close, 0)"
+        ),
+        "price_change_pct": (
+            "CASE WHEN COALESCE(ms.previous_close, md.previous_close, 0) <> 0 "
+            "THEN (COALESCE(ms.price, md.close, st.reference_price, 0) - "
+            "COALESCE(ms.previous_close, md.previous_close)) / "
+            "COALESCE(ms.previous_close, md.previous_close) * 100.0 "
+            "ELSE 0 END"
+        ),
+        "dollar_volume": (
+            "COALESCE(ms.dollar_volume, md.dollar_volume, "
+            "st.reference_dollar_volume, 0)"
+        ),
+        "extreme_move_risk": "COALESCE(ema.risk_score, 0)",
         "net": "COALESCE(sd.net_score, -1)",
         "rating": "COALESCE(sd.rating, 'PENDING')",
         "added_date": "st.added_date",
@@ -299,15 +509,22 @@ def scan_targets_payload(
     }
     if sort not in sort_columns:
         raise ValueError("unsupported sort column")
-    if sort == "net" and direction == "desc":
-        order_clause = (
-            "COALESCE(sd.net_score, -1) DESC, "
-            "COALESCE(md.close, st.reference_price, 0) ASC, "
-            "sm.ticker COLLATE NOCASE ASC"
-        )
+    if sort == "net":
+        if direction == "desc":
+            order_clause = (
+                "COALESCE(sd.net_score, -1) DESC, "
+                "COALESCE(ms.price, md.close, st.reference_price, 0) ASC, "
+                "sm.ticker COLLATE NOCASE ASC"
+            )
+        else:
+            order_clause = (
+                "COALESCE(sd.net_score, -1) ASC, "
+                "sm.ticker COLLATE NOCASE ASC"
+            )
     else:
         order_clause = (
             f"{sort_columns[sort]} {direction.upper()}, "
+            "COALESCE(sd.net_score, -1) DESC, "
             "sm.ticker COLLATE NOCASE ASC"
         )
 
@@ -335,10 +552,12 @@ def scan_targets_payload(
     normalized_search = search.strip()
     if normalized_search:
         conditions.append(
-            "(UPPER(sm.ticker) LIKE UPPER(?) OR UPPER(COALESCE(sm.company_name, '')) LIKE UPPER(?))"
+            "(UPPER(sm.ticker) LIKE UPPER(?) "
+            "OR UPPER(COALESCE(sm.company_name, '')) LIKE UPPER(?) "
+            "OR UPPER(COALESCE(sm.industry, sm.sector, '')) LIKE UPPER(?))"
         )
         pattern = f"%{normalized_search}%"
-        parameters.extend((pattern, pattern))
+        parameters.extend((pattern, pattern, pattern))
     if status == "NEW":
         conditions.append("st.added_date = ?")
         parameters.append(as_of)
@@ -376,31 +595,59 @@ def scan_targets_payload(
             SELECT stock_id, MAX(score_date) AS score_date
             FROM score_daily GROUP BY stock_id
         ),
-        latest_market AS (
-            SELECT stock_id, MAX(trade_date) AS trade_date
-            FROM stock_daily GROUP BY stock_id
+        ranked_market AS (
+            SELECT stock_id, trade_date,
+                   COALESCE(adjusted_close, close) AS close, dollar_volume,
+                   LAG(COALESCE(adjusted_close, close)) OVER (
+                       PARTITION BY stock_id ORDER BY trade_date
+                   ) AS previous_close,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY stock_id ORDER BY trade_date DESC
+                   ) AS row_no
+            FROM stock_daily
+            WHERE COALESCE(adjusted_close, close) IS NOT NULL AND is_final=1
+        ),
+        latest_snapshot AS (
+            SELECT stock_id, MAX(snapshot_time) AS snapshot_time
+            FROM market_snapshot
+            WHERE (? IS NULL OR datetime(snapshot_time) <= datetime(?))
+            GROUP BY stock_id
         )
         SELECT st.stock_id, st.added_date, st.last_qualified_date,
                st.scan_datetime, st.reference_trade_date,
                st.reference_price, st.reference_dollar_volume,
                sm.ticker, COALESCE(sm.company_name, sm.ticker) AS company_name,
                COALESCE(sm.exchange, '-') AS exchange,
-               md.trade_date AS market_date, md.close, md.dollar_volume,
+               COALESCE(
+                   NULLIF(sm.industry, ''), NULLIF(sm.sector, ''), '未分類'
+               ) AS industry,
+               COALESCE(ms.quote_date, md.trade_date) AS market_date,
+               COALESCE(ms.price, md.close) AS close,
+               COALESCE(ms.previous_close, md.previous_close) AS previous_close,
+               COALESCE(ms.dollar_volume, md.dollar_volume) AS dollar_volume,
                sd.score_date, sd.alpha_score, sd.risk_score, sd.net_score,
-               COALESCE(sd.rating, 'PENDING') AS rating
+               COALESCE(sd.rating, 'PENDING') AS rating,
+               ema.risk_score AS extreme_move_risk_score,
+               ema.risk_level AS extreme_move_risk_level,
+               ema.upside_score, ema.direction_label,
+               ema.predicted_for_date, ema.factors_json
         FROM scan_target st
         JOIN stock_master sm ON sm.stock_id=st.stock_id
         LEFT JOIN latest_score ls ON ls.stock_id=st.stock_id
         LEFT JOIN score_daily sd
           ON sd.stock_id=ls.stock_id AND sd.score_date=ls.score_date
-        LEFT JOIN latest_market lm ON lm.stock_id=st.stock_id
-        LEFT JOIN stock_daily md
-          ON md.stock_id=lm.stock_id AND md.trade_date=lm.trade_date
+        LEFT JOIN ranked_market md
+          ON md.stock_id=st.stock_id AND md.row_no=1
+        LEFT JOIN latest_snapshot lms ON lms.stock_id=st.stock_id
+        LEFT JOIN market_snapshot ms
+          ON ms.stock_id=lms.stock_id AND ms.snapshot_time=lms.snapshot_time
+        LEFT JOIN extreme_move_alert ema
+          ON ema.stock_id=st.stock_id AND ema.alert_date=?
         {where_clause}
         ORDER BY {order_clause}
         LIMIT ? OFFSET ?
         """,
-        [*parameters, page_size, offset],
+        [updated_at, updated_at, as_of, *parameters, page_size, offset],
     ).fetchall()
 
     return {
@@ -430,7 +677,24 @@ def scan_targets_payload(
                 "ticker": row["ticker"],
                 "company_name": row["company_name"],
                 "exchange": row["exchange"],
+                "industry": row["industry"],
                 "price": _number(row["close"], _number(row["reference_price"])),
+                "previous_close": (
+                    float(row["previous_close"])
+                    if row["previous_close"] is not None else None
+                ),
+                "price_change": (
+                    _number(row["close"]) - _number(row["previous_close"])
+                    if row["close"] is not None and row["previous_close"] is not None
+                    else None
+                ),
+                "price_change_pct": (
+                    (_number(row["close"]) - _number(row["previous_close"]))
+                    / _number(row["previous_close"]) * 100
+                    if row["close"] is not None
+                    and row["previous_close"] not in (None, 0)
+                    else None
+                ),
                 "dollar_volume": _number(
                     row["dollar_volume"], _number(row["reference_dollar_volume"])
                 ),
@@ -439,6 +703,14 @@ def scan_targets_payload(
                 "risk": row["risk_score"],
                 "net": row["net_score"],
                 "rating": row["rating"],
+                "extreme_move_risk_score": row["extreme_move_risk_score"],
+                "extreme_move_risk_level": row["extreme_move_risk_level"] or "NORMAL",
+                "upside_score": row["upside_score"],
+                "direction_label": row["direction_label"] or "NEUTRAL",
+                "predicted_for_date": row["predicted_for_date"],
+                "extreme_move_factors": (
+                    json.loads(row["factors_json"] or "[]")
+                ),
                 "score_date": row["score_date"],
                 "status": "NEW" if row["added_date"] == as_of else "CONTINUING",
                 "added_date": row["added_date"],
@@ -637,6 +909,224 @@ def signals_payload(
             }
             for row in rows
         ],
+    }
+
+
+EVENT_LABELS = {
+    "MAJOR_CONTRACT": "大型契約",
+    "STRATEGIC_PARTNERSHIP": "戦略的提携",
+    "CUSTOMER_EXPANSION": "顧客拡大",
+    "CONTRACT_TERMINATION": "契約終了",
+    "MERGER_ACQUISITION": "合併・買収",
+    "SHARE_BUYBACK": "自社株買い",
+    "REVERSE_SPLIT": "株式併合",
+    "SPINOFF": "事業分離",
+    "ATM_OFFERING": "ATM増資",
+    "PUBLIC_OFFERING": "公募増資",
+    "PRIVATE_PLACEMENT": "第三者割当",
+    "DEBT_REFINANCING": "債務借換",
+    "GOING_CONCERN": "継続企業警告",
+    "FDA_APPROVAL": "FDA承認",
+    "FDA_REJECTION": "FDA却下",
+    "DELISTING_NOTICE": "上場廃止警告",
+    "COMPLIANCE_REGAINED": "上場基準回復",
+    "SEC_INVESTIGATION": "SEC調査",
+    "EARNINGS_BEAT": "決算上振れ",
+    "EARNINGS_MISS": "決算下振れ",
+    "GUIDANCE_RAISED": "業績予想引上げ",
+    "GUIDANCE_CUT": "業績予想引下げ",
+    "CASH_FLOW_IMPROVEMENT": "キャッシュフロー改善",
+    "INSIDER_BUY": "内部者買い",
+    "INSIDER_SELL": "内部者売り",
+    "CEO_CHANGE": "経営者交代",
+    "PRODUCT_LAUNCH": "新製品",
+    "CLINICAL_SUCCESS": "臨床試験成功",
+    "CLINICAL_FAILURE": "臨床試験失敗",
+    "PATENT_GRANTED": "特許取得",
+}
+
+POSITIVE_NEWS_TERMS = (
+    "approval", "approved", "beats estimates", "earnings beat",
+    "raises guidance", "raises price target", "price target to",
+    "upgrade", "upgrades", "outperform", "buy rating", "record revenue",
+    "contract award", "awarded a contract", "partnership", "acquisition",
+    "share buyback", "positive clinical", "met primary endpoint",
+)
+NEGATIVE_NEWS_TERMS = (
+    "rejection", "rejected", "misses estimates", "earnings miss",
+    "cuts guidance", "lowers guidance", "cuts price target", "downgrade",
+    "investigation", "public offering", "at-the-market", "reverse split",
+    "delisting", "recall", "layoffs", "bankruptcy", "failed primary endpoint",
+)
+
+
+def _headline_event_type(text: str) -> str:
+    lowered = text.casefold()
+    categories = (
+        (("price target", "upgrade", "downgrade", "rating"), "アナリスト評価"),
+        (("earnings", "eps", "revenue", "guidance"), "決算・業績見通し"),
+        (("fda", "sec ", "regulatory", "approval"), "規制・承認"),
+        (("offering", "financing", "debt", "refinancing"), "資金調達"),
+        (("merger", "acquisition", "buyback", "split"), "企業行動"),
+        (("contract", "partnership", "alliance"), "契約・提携"),
+        (("product", "clinical", "patent", "launch"), "製品・研究開発"),
+    )
+    for terms, label in categories:
+        if any(term in lowered for term in terms):
+            return label
+    return "市場ニュース"
+
+
+def _news_direction(
+    headline: str,
+    summary: str,
+    sentiment: float,
+    signed_score: float | None,
+) -> tuple[str, float, str]:
+    if signed_score is not None and abs(signed_score) >= 1:
+        score = signed_score
+        reason = "イベント分析モデル"
+    elif abs(sentiment) >= 0.05:
+        score = sentiment * 100
+        reason = "ニュース感情分析"
+    else:
+        text = f"{headline} {summary}".casefold()
+        positive = sum(term in text for term in POSITIVE_NEWS_TERMS)
+        negative = sum(term in text for term in NEGATIVE_NEWS_TERMS)
+        score = float((positive - negative) * 25)
+        reason = "見出しキーワード分析" if positive or negative else "方向性を示す材料なし"
+    if score >= 10:
+        return "POSITIVE", min(100.0, score), reason
+    if score <= -10:
+        return "NEGATIVE", max(-100.0, score), reason
+    return "NEUTRAL", score, reason
+
+
+def market_news_payload(
+    conn: sqlite3.Connection,
+    *,
+    hours: int = 24,
+    now: datetime | None = None,
+) -> dict:
+    """Summarize stock-market news published in the requested rolling window."""
+    if hours < 1 or hours > 168:
+        raise ValueError("hours must be between 1 and 168")
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    current = current.astimezone(timezone.utc)
+    cutoff = current - timedelta(hours=hours)
+    rows = conn.execute(
+        """
+        SELECT n.news_id, n.stock_id, n.published_at, n.headline, n.summary,
+               n.source_name, n.source_url, n.sentiment, n.relevance_score,
+               sm.ticker, COALESCE(sm.company_name, sm.ticker) AS company_name,
+               COALESCE(NULLIF(sm.industry, ''), NULLIF(sm.sector, ''), '未分類') AS industry,
+               ei.event_code,ei.signed_score,ei.materiality_score,ei.confidence,
+               ei.evidence_json,ei.classification_method,ei.review_status,
+               ei.model_version
+        FROM news_item n
+        JOIN stock_master sm ON sm.stock_id=n.stock_id
+        LEFT JOIN event_intelligence ei ON ei.intelligence_id=(
+            SELECT candidate.intelligence_id FROM event_intelligence candidate
+            WHERE candidate.stock_id=n.stock_id AND candidate.title=n.headline
+            ORDER BY (candidate.review_status='REVIEW_REQUIRED') ASC,
+                     ABS(candidate.signed_score) DESC,
+                     candidate.materiality_score DESC
+            LIMIT 1
+        )
+        WHERE datetime(n.published_at) >= datetime(?)
+          AND datetime(n.published_at) <= datetime(?)
+        ORDER BY datetime(n.published_at) DESC, n.news_id DESC
+        LIMIT 500
+        """,
+        (cutoff.isoformat(timespec="seconds"), current.isoformat(timespec="seconds")),
+    ).fetchall()
+
+    grouped: dict[tuple[str, str], dict] = {}
+    for row in rows:
+        headline = str(row["headline"] or "").strip()
+        source_url = str(row["source_url"] or "").strip()
+        key = (headline.casefold(), source_url)
+        item = grouped.get(key)
+        sentiment = _number(row["sentiment"])
+        signed_score = (
+            float(row["signed_score"]) if row["signed_score"] is not None else None
+        )
+        direction, direction_score, reason = _news_direction(
+            headline, str(row["summary"] or ""), sentiment, signed_score,
+        )
+        materiality = _number(row["materiality_score"])
+        impact_score = max(
+            25.0,
+            abs(direction_score),
+            materiality,
+            _number(row["relevance_score"]) * 100,
+        )
+        if item is None:
+            event_code = str(row["event_code"] or "")
+            summary = str(row["summary"] or "").strip()
+            item = {
+                "news_id": row["news_id"],
+                "published_at": row["published_at"],
+                "headline": headline,
+                "summary": summary[:500],
+                "source_name": row["source_name"] or "不明",
+                "source_url": source_url or None,
+                "event_type": EVENT_LABELS.get(event_code) or _headline_event_type(
+                    f"{headline} {summary}"
+                ),
+                "event_code": event_code or None,
+                "evaluation": direction,
+                "evaluation_label": {
+                    "POSITIVE": "好材料",
+                    "NEGATIVE": "悪材料",
+                    "NEUTRAL": "中立",
+                }[direction],
+                "evaluation_reason": reason,
+                "direction_score": round(direction_score, 1),
+                "impact_score": round(impact_score, 1),
+                "classification_method": row["classification_method"] or "RULE",
+                "classification_model": row["model_version"],
+                "confidence": round(_number(row["confidence"]), 3),
+                "review_status": row["review_status"] or "NOT_REQUIRED",
+                "evidence_quotes": json.loads(row["evidence_json"] or "[]"),
+                "tickers": [],
+                "companies": [],
+                "industries": [],
+            }
+            grouped[key] = item
+        item["impact_score"] = round(max(item["impact_score"], impact_score), 1)
+        for field, value in (
+            ("tickers", row["ticker"]),
+            ("companies", row["company_name"]),
+            ("industries", row["industry"]),
+        ):
+            if value and value not in item[field]:
+                item[field].append(value)
+
+    for item in grouped.values():
+        item["tickers"].sort()
+        item["companies"].sort()
+        item["industries"].sort()
+    events = sorted(
+        grouped.values(),
+        key=lambda item: (item["published_at"], item["impact_score"]),
+        reverse=True,
+    )
+    summary = {
+        "total": len(events),
+        "positive": sum(item["evaluation"] == "POSITIVE" for item in events),
+        "negative": sum(item["evaluation"] == "NEGATIVE" for item in events),
+        "neutral": sum(item["evaluation"] == "NEUTRAL" for item in events),
+    }
+    return {
+        "window_hours": hours,
+        "from": cutoff.isoformat(timespec="seconds"),
+        "to": current.isoformat(timespec="seconds"),
+        "generated_at": current.isoformat(timespec="seconds"),
+        "summary": summary,
+        "events": events,
     }
 
 
@@ -964,19 +1454,168 @@ def run_scan(
     thresholds: ScanThresholds,
     as_of: str | None = None,
     refresh_market: bool = False,
+    progress=None,
+    market_mode: str = "live",
+    prior_market_error: str | None = None,
+    cancel_check: Callable[[], bool] | None = None,
 ) -> dict:
+    def check_cancelled() -> None:
+        if cancel_check and cancel_check():
+            raise OperationCancelled("Scan cancelled by user.")
+
+    check_cancelled()
     as_of = as_of or date.today().isoformat()
     apply_schema_migrations(conn)
     started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    news_sync = NewsSyncResult(0, 0, 0, 0)
+    market_source = "moomoo" if not refresh_market else "stored"
+    freshness = stored_market_freshness(conn, as_of)
+    degraded = market_mode != "live"
+    yahoo_result = None
     if refresh_market:
-        sync_us_universe(conn, thresholds.max_price, as_of)
-    update = update_scan_targets(
-        conn,
-        as_of,
-        thresholds,
-        scan_datetime=started_at,
+        if market_mode == "live":
+            try:
+                if progress:
+                    progress("OPEND_CONNECTION", "RUNNING", "OpenDへの接続を確認しています")
+                ensure_opend_running(
+                    settings.moomoo_host, settings.moomoo_port,
+                    settings.moomoo_opend_path,
+                    settings.moomoo_opend_start_timeout_seconds,
+                )
+                check_cancelled()
+                if progress:
+                    progress("OPEND_CONNECTION", "COMPLETED", "OpenDへ接続しました")
+                    progress("MARKET_UNIVERSE", "RUNNING", "米国株市場データを取得しています")
+                sync_kwargs = {"snapshot_time": started_at}
+                if cancel_check is not None:
+                    sync_kwargs["cancel_check"] = cancel_check
+                sync_us_universe(
+                    conn, thresholds.max_price, as_of, **sync_kwargs
+                )
+                check_cancelled()
+                conn.commit()
+                market_source = "moomoo"
+                if progress:
+                    progress("MARKET_UNIVERSE", "COMPLETED", "市場データを更新しました")
+            except MarketDataError as live_error:
+                if progress:
+                    progress("MARKET_UNIVERSE", "RUNNING", "Yahoo価格フォールバックを試行しています")
+                if settings.yahoo_fallback_enabled:
+                    try:
+                        yahoo_kwargs = {}
+                        if cancel_check is not None:
+                            yahoo_kwargs["cancel_check"] = cancel_check
+                        yahoo_result = refresh_scan_targets_from_yahoo(
+                            conn, as_of, started_at, **yahoo_kwargs
+                        )
+                        check_cancelled()
+                        conn.commit()
+                        market_source = "yahoo"
+                        degraded = True
+                        if progress:
+                            progress(
+                                "MARKET_UNIVERSE", "PARTIAL",
+                                f"moomoo失敗。Yahooで既存対象{yahoo_result['updated']}銘柄を更新しました",
+                            )
+                    except MarketDataError as yahoo_error:
+                        raise MarketRefreshDecisionRequired(
+                            f"市場データ更新に失敗しました: {live_error}",
+                            {
+                                "market_error": str(live_error),
+                                "yahoo_error": str(yahoo_error),
+                                "freshness": freshness,
+                            },
+                        ) from live_error
+                else:
+                    raise MarketRefreshDecisionRequired(
+                        f"市場データ更新に失敗しました: {live_error}",
+                        {"market_error": str(live_error), "freshness": freshness},
+                    ) from live_error
+        elif market_mode in {"stored", "news_only"}:
+            if market_mode == "stored" and not freshness["usable"]:
+                raise MarketRefreshDecisionRequired(
+                    "保存データが古いため縮退スキャンを実行できません。ニュースのみ続行するか中止してください",
+                    {"market_error": prior_market_error, "freshness": freshness},
+                )
+            if progress:
+                progress("OPEND_CONNECTION", "SKIPPED", "縮退運転のためOpenD接続を省略しました")
+                progress(
+                    "MARKET_UNIVERSE", "PARTIAL" if market_mode == "stored" else "SKIPPED",
+                    f"保存済み市場データを使用（基準日 {freshness['latest_market_date'] or '不明'}）"
+                    if market_mode == "stored" else "市場価格を更新せずニュースのみ実行",
+                )
+
+    current_tickers = tuple(
+        row[0] for row in conn.execute(
+            "SELECT sm.ticker FROM scan_target st JOIN stock_master sm ON sm.stock_id=st.stock_id ORDER BY sm.ticker"
+        )
     )
-    results = _live_results(conn, as_of)
+    if market_source == "moomoo":
+        check_cancelled()
+        if progress:
+            progress("TARGET_SELECTION", "RUNNING", "スキャン対象を選定しています")
+        update = update_scan_targets(conn, as_of, thresholds, scan_datetime=started_at)
+        for row in conn.execute("SELECT stock_id FROM scan_target ORDER BY stock_id"):
+            check_cancelled()
+            recalculate_stock_score(conn, row["stock_id"], as_of)
+        check_cancelled()
+        conn.commit()
+        if progress:
+            progress(
+                "TARGET_SELECTION", "COMPLETED",
+                f"対象と統合スコアを更新しました（追加{len(update.added)}・除外{len(update.removed)}）",
+            )
+    else:
+        check_cancelled()
+        update = ScanTargetUpdate((), current_tickers, ())
+        if progress:
+            progress(
+                "TARGET_SELECTION", "SKIPPED" if market_mode == "news_only" else "PARTIAL",
+                "縮退運転のため対象銘柄を固定しました",
+            )
+
+    if market_mode == "news_only":
+        if progress:
+            progress("PRELIMINARY_ALERTS", "SKIPPED", "市場価格を更新していないため予備判定を省略しました")
+    else:
+        if progress:
+            progress("PRELIMINARY_ALERTS", "RUNNING", "急変リスクを予備判定しています")
+        generate_extreme_move_alerts(conn, as_of, as_of_time=started_at)
+        check_cancelled()
+        conn.commit()
+        if progress:
+            progress("PRELIMINARY_ALERTS", "COMPLETED", "急変リスクの予備判定が完了しました")
+    if refresh_market:
+        if progress:
+            progress("NEWS_SYNC", "RUNNING", "上位候補のニュースと企業情報を取得しています")
+        check_cancelled()
+        news_kwargs = {}
+        if cancel_check is not None:
+            news_kwargs["cancel_check"] = cancel_check
+        news_sync = sync_candidate_news(conn, as_of, **news_kwargs)
+        check_cancelled()
+        conn.commit()
+        if progress:
+            news_detail = news_sync.to_dict()
+            failed_news = int(news_detail.get("failed", 0))
+            news_status = "COMPLETED" if not failed_news else "PARTIAL"
+            progress(
+                "NEWS_SYNC", news_status,
+                f"ニュース {news_detail.get('completed', 0)}/{news_detail.get('requested', 0)}銘柄・{news_detail.get('saved', 0)}件",
+            )
+            progress("FINAL_ALERTS", "RUNNING", "ニュースを反映して急変リスクを再判定しています")
+        generate_extreme_move_alerts(conn, as_of, as_of_time=started_at)
+        check_cancelled()
+        conn.commit()
+        if progress:
+            progress(
+                "FINAL_ALERTS", "PARTIAL" if market_mode == "news_only" else "COMPLETED",
+                "ニュースを反映した急変リスクの再判定が完了しました",
+            )
+    if progress:
+        progress("TOP20_SAVE", "RUNNING", "ランキングと履歴を保存しています")
+    check_cancelled()
+    results = _live_results(conn, as_of, started_at)
     target_count = conn.execute("SELECT COUNT(*) FROM scan_target").fetchone()[0]
     evaluated_count = conn.execute(
         """
@@ -989,6 +1628,23 @@ def run_scan(
         (as_of,),
     ).fetchone()[0]
     completed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    previous_run_ids = [
+        row["run_id"]
+        for row in conn.execute(
+            "SELECT run_id FROM scan_run WHERE scan_date=?",
+            (as_of,),
+        )
+    ]
+    if previous_run_ids:
+        placeholders = ",".join("?" for _ in previous_run_ids)
+        conn.execute(
+            f"DELETE FROM scan_run_result WHERE run_id IN ({placeholders})",
+            previous_run_ids,
+        )
+        conn.execute(
+            f"DELETE FROM scan_run WHERE run_id IN ({placeholders})",
+            previous_run_ids,
+        )
     cursor = conn.execute(
         """
         INSERT INTO scan_run(
@@ -996,7 +1652,7 @@ def run_scan(
             min_price, max_price,
             min_dollar_volume, min_market_cap, max_market_age_days,
             target_count, added_count, removed_count, evaluated_count, status
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'COMPLETED')
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """,
         (
             as_of,
@@ -1007,11 +1663,12 @@ def run_scan(
             thresholds.max_price,
             0.0,
             0.0,
-            0,
+            freshness["business_days_old"] or 0,
             target_count,
             len(update.added),
             len(update.removed),
             evaluated_count,
+            "PARTIAL" if degraded else "COMPLETED",
         ),
     )
     run_id = cursor.lastrowid
@@ -1019,12 +1676,16 @@ def run_scan(
         """
         INSERT INTO scan_run_result(
             run_id, stock_id, rank_no, scan_datetime,
-            ticker, company_name, exchange,
-            price, alpha_score, risk_score, net_score, dollar_volume,
+            ticker, company_name, exchange, industry,
+            price, previous_close, price_change, price_change_pct,
+            extreme_move_risk_score, extreme_move_risk_level,
+            upside_score, direction_label, predicted_for_date,
+            extreme_move_factors_json,
+            alpha_score, risk_score, net_score, dollar_volume,
             rating, target_status, added_date, last_qualified_date,
             score_date, market_date, explanation, is_listed,
             warning_free, data_current
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """,
         [
             (
@@ -1035,7 +1696,17 @@ def run_scan(
                 row["ticker"],
                 row["company_name"],
                 row["exchange"],
+                row["industry"],
                 row["price"],
+                row["previous_close"],
+                row["price_change"],
+                row["price_change_pct"],
+                row["extreme_move_risk_score"],
+                row["extreme_move_risk_level"],
+                row["upside_score"],
+                row["direction_label"],
+                row["predicted_for_date"],
+                json.dumps(row["extreme_move_factors"], ensure_ascii=False),
                 row["alpha"],
                 row["risk"],
                 row["net"],
@@ -1054,6 +1725,9 @@ def run_scan(
             for row in results
         ],
     )
+    conn.commit()
+    if progress:
+        progress("TOP20_SAVE", "COMPLETED", f"Top{len(results)}を保存しました")
     return {
         "run_id": run_id,
         "as_of": as_of,
@@ -1062,4 +1736,11 @@ def run_scan(
         "added": list(update.added),
         "retained": list(update.retained),
         "removed": list(update.removed),
+        "news_sync": news_sync.to_dict(),
+        "status": "PARTIAL" if degraded else "COMPLETED",
+        "market_mode": market_mode,
+        "market_source": market_source,
+        "market_freshness": freshness,
+        "yahoo_fallback": yahoo_result,
+        "information_sources": information_source_status(),
     }

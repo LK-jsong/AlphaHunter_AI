@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import sys
 from pathlib import Path
@@ -21,7 +22,15 @@ from app.sec_edgar import (
     split_8k_items,
 )
 from app.sec_edgar.form_mapping import EIGHT_K_ITEM_HINTS
-from app.event_engine import EventTaxonomy, RuleEventClassifier, score_event
+from app.event_engine import build_event_classifier, score_event
+from app.config import settings
+from app.sec_operations import (
+    begin_job,
+    finish_job,
+    record_issue,
+    sec_readiness,
+    select_sec_stocks,
+)
 
 load_dotenv()
 
@@ -36,6 +45,8 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Incrementally sync SEC EDGAR filings.")
     p.add_argument("--ticker", action="append")
     p.add_argument("--all-active", action="store_true")
+    p.add_argument("--scan-targets", action="store_true")
+    p.add_argument("--max-stocks", type=int, default=settings.sec_sync_stock_limit)
     p.add_argument("--limit", type=int, default=25)
     p.add_argument("--no-cache", action="store_true")
     return p.parse_args()
@@ -55,34 +66,49 @@ def html_to_text(content: bytes) -> str:
 def main() -> None:
     args = parse_args()
     user_agent = os.getenv("SEC_USER_AGENT", "")
+    with get_connection() as conn:
+        stocks = select_sec_stocks(
+            conn,
+            tickers=args.ticker,
+            scan_targets=args.scan_targets,
+            all_active=args.all_active,
+            max_stocks=args.max_stocks,
+        )
+        job_run_id = begin_job(conn, "SYNC_SEC_FILINGS", len(stocks))
+
+    readiness = sec_readiness(user_agent)
+    if not readiness.configured:
+        with get_connection() as conn:
+            record_issue(
+                conn, job_run_id, None, "sec_filing", "SEC_NOT_CONFIGURED",
+                "ERROR", readiness.message,
+            )
+            finish_job(conn, job_run_id, "SKIPPED", 0, readiness.message)
+        print(json.dumps({
+            "job_run_id": job_run_id, "status": "SKIPPED",
+            "requested": len(stocks), "completed": 0, "failed": 0,
+            "missing_cik": 0, "filings_imported": 0,
+            "message": readiness.message,
+        }, ensure_ascii=False))
+        return
+
     client = SecEdgarClient(
         user_agent=user_agent,
         cache_dir=ROOT / os.getenv("SEC_CACHE_DIR", "data/sec_cache"),
         requests_per_second=float(os.getenv("SEC_REQUESTS_PER_SECOND", "5")),
     )
-    taxonomy = EventTaxonomy(ROOT / "config/events/event_taxonomy.json")
-    classifier = RuleEventClassifier(
-        taxonomy, ROOT / "config/events/event_rules.json"
-    )
-
-    with get_connection() as conn:
-        if args.ticker:
-            placeholders = ",".join("?" for _ in args.ticker)
-            stocks = conn.execute(
-                f"""SELECT stock_id,ticker,cik FROM stock_master
-                    WHERE ticker IN ({placeholders})""",
-                tuple(t.upper() for t in args.ticker),
-            ).fetchall()
-        elif args.all_active:
-            stocks = conn.execute(
-                "SELECT stock_id,ticker,cik FROM stock_master WHERE is_active=1"
-            ).fetchall()
-        else:
-            raise SystemExit("Specify --ticker or --all-active.")
+    classifier = build_event_classifier()
+    completed = failed = missing_cik = filings_imported = 0
 
     for stock in stocks:
         if not stock["cik"]:
             print(f"[SKIP] {stock['ticker']}: CIK is missing")
+            missing_cik += 1
+            with get_connection() as conn:
+                record_issue(
+                    conn, job_run_id, stock["stock_id"], "stock_master",
+                    "MISSING_CIK", "WARN", f"{stock['ticker']}: CIK is missing",
+                )
             continue
 
         try:
@@ -232,15 +258,22 @@ def main() -> None:
                                 stock_id,document_id,event_code,category_code,
                                 polarity,signed_score,confidence,materiality_score,
                                 severity,repeat_count_30d,event_time,available_time,
-                                title,summary,evidence_json,explanation
-                            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                                title,summary,evidence_json,explanation,
+                                model_version,classification_method,
+                                review_status,ai_request_id
+                            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                             ON CONFLICT(stock_id,document_id,event_code) DO UPDATE SET
                                 signed_score=excluded.signed_score,
                                 confidence=excluded.confidence,
                                 materiality_score=excluded.materiality_score,
                                 severity=excluded.severity,
                                 repeat_count_30d=excluded.repeat_count_30d,
-                                explanation=excluded.explanation""",
+                                explanation=excluded.explanation,
+                                evidence_json=excluded.evidence_json,
+                                model_version=excluded.model_version,
+                                classification_method=excluded.classification_method,
+                                review_status=excluded.review_status,
+                                ai_request_id=excluded.ai_request_id""",
                             (
                                 stock["stock_id"], document_id,
                                 candidate.event_code, candidate.category_code,
@@ -253,6 +286,10 @@ def main() -> None:
                                     candidate.evidence or [], ensure_ascii=False
                                 ),
                                 decision.explanation,
+                                candidate.model_version,
+                                candidate.classification_method,
+                                "REVIEW_REQUIRED" if candidate.requires_review else "AUTO_ACCEPTED",
+                                candidate.ai_request_id,
                             ),
                         )
 
@@ -281,8 +318,23 @@ def main() -> None:
                     f"[OK] {stock['ticker']} {filing.form} "
                     f"{filing.accession_no}: {len(candidates)} event(s)"
                 )
+                filings_imported += 1
+
+            if not filings:
+                with get_connection() as conn:
+                    conn.execute(
+                        """INSERT INTO sec_sync_state(
+                            stock_id,last_synced_at,last_status,error_message
+                        ) VALUES(?,CURRENT_TIMESTAMP,'SUCCESS',NULL)
+                        ON CONFLICT(stock_id) DO UPDATE SET
+                            last_synced_at=CURRENT_TIMESTAMP,
+                            last_status='SUCCESS',error_message=NULL""",
+                        (stock["stock_id"],),
+                    )
+            completed += 1
 
         except Exception as exc:
+            failed += 1
             with get_connection() as conn:
                 conn.execute(
                     """INSERT INTO sec_sync_state(
@@ -293,7 +345,28 @@ def main() -> None:
                         error_message=excluded.error_message""",
                     (stock["stock_id"], str(exc)),
                 )
+                record_issue(
+                    conn, job_run_id, stock["stock_id"], "sec_filing",
+                    "PROVIDER_ERROR", "ERROR", f"{stock['ticker']}: {exc}",
+                )
             print(f"[ERROR] {stock['ticker']}: {exc}")
+
+    status = "PARTIAL" if failed or missing_cik else "SUCCESS"
+    summary = {
+        "job_run_id": job_run_id,
+        "status": status,
+        "requested": len(stocks),
+        "completed": completed,
+        "failed": failed,
+        "missing_cik": missing_cik,
+        "filings_imported": filings_imported,
+    }
+    with get_connection() as conn:
+        finish_job(
+            conn, job_run_id, status, filings_imported,
+            json.dumps(summary, ensure_ascii=False),
+        )
+    print(json.dumps(summary, ensure_ascii=False))
 
 
 if __name__ == "__main__":

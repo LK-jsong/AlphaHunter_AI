@@ -35,10 +35,80 @@ CREATE TABLE IF NOT EXISTS stock_daily (
     return_20d REAL,
     breakout_20d INTEGER DEFAULT 0,
     data_source TEXT,
+    is_final INTEGER NOT NULL DEFAULT 1 CHECK (is_final IN (0,1)),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (stock_id, trade_date),
     FOREIGN KEY (stock_id) REFERENCES stock_master(stock_id)
 );
+
+CREATE TABLE IF NOT EXISTS market_snapshot (
+    stock_id INTEGER NOT NULL,
+    snapshot_time TEXT NOT NULL,
+    quote_date TEXT NOT NULL,
+    price REAL NOT NULL,
+    previous_close REAL,
+    open REAL,
+    high REAL,
+    low REAL,
+    volume REAL,
+    dollar_volume REAL,
+    volume_ratio REAL,
+    data_source TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (stock_id, snapshot_time),
+    FOREIGN KEY (stock_id) REFERENCES stock_master(stock_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_market_snapshot_latest
+ON market_snapshot(stock_id, snapshot_time DESC);
+
+CREATE TABLE IF NOT EXISTS etf_instrument (
+    market TEXT NOT NULL CHECK (market IN ('US','JP')),
+    ticker TEXT NOT NULL,
+    provider_symbol TEXT NOT NULL,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    price REAL,
+    price_date TEXT,
+    long_term_return REAL,
+    annual_volatility REAL,
+    max_drawdown REAL,
+    history_years REAL,
+    risk_score REAL,
+    risk_label TEXT CHECK (risk_label IN ('低','中','高')),
+    recommendation_score REAL,
+    recommendation_reason TEXT,
+    expense_ratio REAL,
+    net_assets REAL,
+    leverage_multiplier REAL NOT NULL DEFAULT 1,
+    leverage_type TEXT NOT NULL DEFAULT 'STANDARD'
+        CHECK (leverage_type IN ('STANDARD','LEVERAGED','INVERSE')),
+    metadata_source TEXT,
+    price_source TEXT,
+    profile_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT,
+    PRIMARY KEY (market, ticker)
+);
+
+CREATE TABLE IF NOT EXISTS etf_price_history (
+    market TEXT NOT NULL,
+    ticker TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    open REAL,
+    high REAL,
+    low REAL,
+    close REAL NOT NULL,
+    adjusted_close REAL,
+    volume REAL,
+    data_source TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (market, ticker, trade_date),
+    FOREIGN KEY (market, ticker) REFERENCES etf_instrument(market, ticker)
+);
+
+CREATE INDEX IF NOT EXISTS idx_etf_ranking
+ON etf_instrument(market, recommendation_score DESC);
 
 CREATE TABLE IF NOT EXISTS scan_target (
     stock_id INTEGER PRIMARY KEY,
@@ -94,6 +164,22 @@ ON scan_run(completed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_scan_run_datetime
 ON scan_run(scan_datetime DESC);
 
+CREATE TABLE IF NOT EXISTS scan_job_state (
+    job_id TEXT PRIMARY KEY,
+    job_type TEXT NOT NULL DEFAULT 'SCAN',
+    status TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    payload_json TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_scan_job_state_latest
+ON scan_job_state(job_type, updated_at DESC);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_scan_run_date_unique
+ON scan_run(scan_date);
+
 CREATE TABLE IF NOT EXISTS scan_run_result (
     run_id INTEGER NOT NULL,
     stock_id INTEGER NOT NULL,
@@ -102,7 +188,21 @@ CREATE TABLE IF NOT EXISTS scan_run_result (
     ticker TEXT NOT NULL,
     company_name TEXT NOT NULL,
     exchange TEXT NOT NULL,
+    industry TEXT NOT NULL DEFAULT '未分類',
     price REAL NOT NULL,
+    previous_close REAL,
+    price_change REAL,
+    price_change_pct REAL,
+    extreme_move_risk_score REAL,
+    extreme_move_risk_level TEXT CHECK (
+        extreme_move_risk_level IN ('NORMAL','ELEVATED','HIGH')
+    ),
+    upside_score REAL,
+    direction_label TEXT CHECK (
+        direction_label IN ('BULLISH','NEUTRAL','BEARISH')
+    ),
+    predicted_for_date TEXT,
+    extreme_move_factors_json TEXT NOT NULL DEFAULT '[]',
     alpha_score REAL NOT NULL,
     risk_score REAL NOT NULL,
     net_score REAL NOT NULL,
@@ -200,6 +300,29 @@ CREATE TABLE IF NOT EXISTS trade_signal (
     FOREIGN KEY (stock_id) REFERENCES stock_master(stock_id)
 );
 
+CREATE TABLE IF NOT EXISTS extreme_move_alert (
+    stock_id INTEGER NOT NULL,
+    alert_date TEXT NOT NULL,
+    as_of_time TEXT NOT NULL,
+    predicted_for_date TEXT NOT NULL,
+    risk_score REAL NOT NULL CHECK (risk_score BETWEEN 0 AND 100),
+    risk_level TEXT NOT NULL CHECK (risk_level IN ('NORMAL','ELEVATED','HIGH')),
+    upside_score REAL NOT NULL CHECK (upside_score BETWEEN 0 AND 100),
+    direction_label TEXT NOT NULL CHECK (
+        direction_label IN ('BULLISH','NEUTRAL','BEARISH')
+    ),
+    reference_price REAL,
+    previous_close REAL,
+    factors_json TEXT NOT NULL DEFAULT '[]',
+    model_version TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (stock_id, alert_date),
+    FOREIGN KEY (stock_id) REFERENCES stock_master(stock_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_extreme_move_alert_date_risk
+ON extreme_move_alert(alert_date, risk_score DESC);
+
 CREATE TABLE IF NOT EXISTS case_library (
     case_id INTEGER PRIMARY KEY AUTOINCREMENT,
     stock_id INTEGER NOT NULL,
@@ -228,8 +351,60 @@ CREATE TABLE IF NOT EXISTS signal_outcome (
     hit_50pct INTEGER,
     hit_100pct INTEGER,
     evaluated_at TEXT,
+    evaluation_status TEXT NOT NULL DEFAULT 'PENDING'
+        CHECK (evaluation_status IN ('PENDING','PARTIAL','COMPLETED')),
+    model_version TEXT NOT NULL DEFAULT 'signal-validation-v1',
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (signal_id) REFERENCES trade_signal(signal_id)
 );
+
+CREATE TABLE IF NOT EXISTS signal_outcome_horizon (
+    signal_id INTEGER NOT NULL,
+    horizon_days INTEGER NOT NULL CHECK (horizon_days IN (5,10,20)),
+    entry_date TEXT NOT NULL,
+    entry_price REAL NOT NULL CHECK (entry_price > 0),
+    exit_date TEXT NOT NULL,
+    exit_price REAL NOT NULL CHECK (exit_price > 0),
+    gross_return REAL NOT NULL,
+    net_return REAL NOT NULL,
+    max_gain REAL NOT NULL,
+    max_drawdown REAL NOT NULL,
+    hit_20pct INTEGER NOT NULL CHECK (hit_20pct IN (0,1)),
+    hit_50pct INTEGER NOT NULL CHECK (hit_50pct IN (0,1)),
+    hit_100pct INTEGER NOT NULL CHECK (hit_100pct IN (0,1)),
+    evaluated_at TEXT NOT NULL,
+    model_version TEXT NOT NULL,
+    PRIMARY KEY (signal_id, horizon_days),
+    FOREIGN KEY (signal_id) REFERENCES trade_signal(signal_id)
+);
+
+CREATE TABLE IF NOT EXISTS signal_validation_summary (
+    summary_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    as_of_date TEXT NOT NULL,
+    segment_type TEXT NOT NULL CHECK (segment_type IN ('ALL','SIGNAL_TYPE')),
+    segment_value TEXT NOT NULL,
+    horizon_days INTEGER NOT NULL CHECK (horizon_days IN (5,10,20)),
+    eligible_count INTEGER NOT NULL,
+    evaluated_count INTEGER NOT NULL,
+    positive_count INTEGER NOT NULL,
+    avg_return REAL,
+    median_return REAL,
+    positive_rate REAL,
+    avg_max_gain REAL,
+    avg_max_drawdown REAL,
+    hit_20pct_rate REAL,
+    hit_50pct_rate REAL,
+    hit_100pct_rate REAL,
+    model_version TEXT NOT NULL,
+    generated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(as_of_date,segment_type,segment_value,horizon_days,model_version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_signal_outcome_horizon_exit
+ON signal_outcome_horizon(horizon_days, exit_date);
+
+CREATE INDEX IF NOT EXISTS idx_signal_validation_summary_date
+ON signal_validation_summary(as_of_date, segment_type, horizon_days);
 
 CREATE INDEX IF NOT EXISTS idx_stock_daily_date
 ON stock_daily(trade_date);
@@ -361,12 +536,29 @@ CREATE TABLE IF NOT EXISTS case_event (
 
 CREATE TABLE IF NOT EXISTS job_run (
     job_run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pipeline_run_id INTEGER,
+    stage_name TEXT,
+    stage_order INTEGER,
+    attempt_no INTEGER NOT NULL DEFAULT 1,
     job_name TEXT NOT NULL,
     started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     finished_at TEXT,
     status TEXT NOT NULL DEFAULT 'RUNNING',
     rows_read INTEGER NOT NULL DEFAULT 0,
     rows_written INTEGER NOT NULL DEFAULT 0,
+    message TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (pipeline_run_id) REFERENCES pipeline_run(pipeline_run_id)
+);
+
+CREATE TABLE IF NOT EXISTS pipeline_run (
+    pipeline_run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_date TEXT NOT NULL,
+    started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at TEXT,
+    status TEXT NOT NULL DEFAULT 'RUNNING'
+        CHECK (status IN ('RUNNING','SUCCESS','FAILED','PARTIAL')),
+    current_stage TEXT,
     message TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -404,6 +596,12 @@ ON case_event(case_id, days_before_trigger);
 
 CREATE INDEX IF NOT EXISTS idx_job_run_status
 ON job_run(job_name, status, started_at);
+
+CREATE INDEX IF NOT EXISTS idx_pipeline_run_date
+ON pipeline_run(run_date, pipeline_run_id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_job_run_pipeline_stage
+ON job_run(pipeline_run_id, stage_order, attempt_no);
 
 CREATE INDEX IF NOT EXISTS idx_data_quality_open
 ON data_quality_issue(resolved, severity, table_name);
@@ -445,11 +643,38 @@ CREATE TABLE IF NOT EXISTS event_intelligence (
     evidence_json TEXT,
     explanation TEXT,
     model_version TEXT NOT NULL DEFAULT 'event-rule-v1',
+    classification_method TEXT NOT NULL DEFAULT 'RULE',
+    review_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED',
+    ai_request_id INTEGER,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(stock_id, document_id, event_code),
     FOREIGN KEY (stock_id) REFERENCES stock_master(stock_id),
     FOREIGN KEY (document_id) REFERENCES event_raw_document(document_id)
 );
+
+CREATE TABLE IF NOT EXISTS ai_usage_log (
+    ai_request_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    operation TEXT NOT NULL,
+    model TEXT NOT NULL,
+    document_id INTEGER,
+    request_key TEXT,
+    status TEXT NOT NULL DEFAULT 'RUNNING',
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    estimated_cost_usd REAL NOT NULL DEFAULT 0,
+    fallback_reason TEXT,
+    error_message TEXT,
+    response_json TEXT,
+    started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at TEXT,
+    FOREIGN KEY (document_id) REFERENCES event_raw_document(document_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_usage_month
+ON ai_usage_log(started_at, status, operation);
+
+CREATE INDEX IF NOT EXISTS idx_ai_usage_request
+ON ai_usage_log(request_key, model, status);
 
 CREATE TABLE IF NOT EXISTS event_case_feature (
     case_feature_id INTEGER PRIMARY KEY AUTOINCREMENT,

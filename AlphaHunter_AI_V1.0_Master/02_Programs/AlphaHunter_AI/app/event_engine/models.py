@@ -15,6 +15,10 @@ class EventCandidate:
     source_type: str
     form_type: str | None = None
     evidence: list[str] | None = None
+    classification_method: str = "RULE"
+    model_version: str = "event-rule-v1"
+    requires_review: bool = False
+    ai_request_id: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

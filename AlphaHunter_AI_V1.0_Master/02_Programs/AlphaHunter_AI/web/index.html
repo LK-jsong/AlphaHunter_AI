@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#07111b">
-  <title>スキャン結果 | AlphaHunter AI</title>
+  <title>Top20 | AlphaHunter AI</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -14,10 +14,11 @@
         <span class="brand-mark">A</span><span>AlphaHunter <b>AI</b></span>
       </a>
       <nav class="nav-list">
-        <a href="#dashboard"><svg aria-hidden="true"><use href="#icon-grid"/></svg><span>ダッシュボード</span></a>
         <a href="#targets" data-view="targets"><svg aria-hidden="true"><use href="#icon-list"/></svg><span>スキャン対象</span></a>
-        <a class="active" href="#results" data-view="results" aria-current="page"><svg aria-hidden="true"><use href="#icon-trend"/></svg><span>スキャン結果</span></a>
+        <a class="active" href="#results" data-view="results" aria-current="page"><svg aria-hidden="true"><use href="#icon-grid"/></svg><span>Top20</span></a>
+        <a href="#etf" data-view="etf"><svg aria-hidden="true"><use href="#icon-trend"/></svg><span>ETF</span></a>
         <a href="#signals" data-view="signals"><svg aria-hidden="true"><use href="#icon-bell"/></svg><span>シグナル</span></a>
+        <a href="#news" data-view="news"><svg aria-hidden="true"><use href="#icon-news"/></svg><span>ニュース</span></a>
         <a href="#settings"><svg aria-hidden="true"><use href="#icon-settings"/></svg><span>設定</span></a>
       </nav>
       <button class="collapse-button" type="button" aria-label="ナビゲーションを折りたたむ">
@@ -28,8 +29,8 @@
     <main class="main-content">
       <header class="topbar">
         <div>
-          <p id="page-eyebrow" class="eyebrow">DAILY MARKET SCAN</p>
-          <h1 id="page-title">スキャン結果</h1>
+          <p id="page-eyebrow" class="eyebrow">TOP 20 MARKET SCAN</p>
+          <h1 id="page-title">Top20</h1>
         </div>
         <div class="top-actions">
           <label class="history-picker results-only">スキャン履歴
@@ -64,9 +65,9 @@
 
         <div class="summary-grid" aria-label="スキャン集計">
           <article class="summary-card cyan"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-users"/></svg></div><div><span>対象銘柄</span><strong id="summary-targets">—</strong><small>現在の監視対象</small></div></article>
-          <article class="summary-card green"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-plus"/></svg></div><div><span>新規追加</span><strong id="summary-added">—</strong><small>今回の閾値該当</small></div></article>
+          <button id="show-new-results" class="summary-card green top20-summary-filter" type="button" aria-pressed="false"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-plus"/></svg></div><div><span>新規追加</span><strong id="summary-added">—</strong><small>クリックして追加銘柄を表示</small></div></button>
           <article class="summary-card red"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-minus"/></svg></div><div><span>除外</span><strong id="summary-removed">—</strong><small>退場・退場リスク</small></div></article>
-          <article class="summary-card blue"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-check"/></svg></div><div><span>評価完了</span><strong id="summary-evaluated">—</strong><small>スコア算出済み</small></div></article>
+          <button id="show-top20-results" class="summary-card blue top20-summary-filter active" type="button" aria-pressed="true"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-check"/></svg></div><div><span>評価完了</span><strong id="summary-evaluated">—</strong><small>クリックしてTop20へ戻る</small></div></button>
         </div>
 
         <div class="notice" role="status">
@@ -98,7 +99,7 @@
               </label>
               <label class="search-box" aria-label="ティッカー検索">
                 <svg aria-hidden="true"><use href="#icon-search"/></svg>
-                <input id="search-filter" type="search" placeholder="ティッカーを検索" autocomplete="off">
+                <input id="search-filter" type="search" placeholder="ティッカー・会社名・業種を検索" autocomplete="off">
               </label>
             </div>
           </div>
@@ -108,7 +109,7 @@
               <p class="eyebrow">RANKING</p>
               <div class="ranking-navigation">
                 <button id="previous-run" type="button" aria-label="前回のスキャン結果">＜</button>
-                <h2 id="ranking-title">評価ランキング</h2>
+                <h2 id="ranking-title">Top20評価ランキング</h2>
                 <button id="next-run" type="button" aria-label="次のスキャン結果">＞</button>
                 <span id="ranking-run-context">今回</span>
               </div>
@@ -117,14 +118,18 @@
           </div>
 
           <div class="table-wrap">
-            <table>
+            <table class="ranking-table">
               <thead><tr>
                 <th><button type="button" data-result-sort="rank">順位</button></th>
                 <th><button type="button" data-result-sort="ticker">銘柄</button></th>
+                <th><button type="button" data-result-sort="industry">業種</button></th>
                 <th class="numeric"><button type="button" data-result-sort="price">株価</button></th>
+                <th class="numeric"><button type="button" data-result-sort="price_change">上昇額</button></th>
+                <th class="numeric"><button type="button" data-result-sort="price_change_pct">変動率</button></th>
                 <th class="numeric"><button type="button" data-result-sort="alpha">上昇期待</button></th>
                 <th class="numeric"><button type="button" data-result-sort="risk">リスク</button></th>
                 <th class="numeric"><button type="button" data-result-sort="net">総合評価</button></th>
+                <th class="numeric"><button type="button" data-result-sort="extreme_move_risk_score">翌日急変</button></th>
                 <th class="numeric"><button type="button" data-result-sort="dollar_volume">出来高</button></th>
                 <th>評価</th><th>状態</th>
               </tr></thead>
@@ -164,7 +169,7 @@
               </label>
               <label class="search-box target-search-box" aria-label="対象銘柄検索">
                 <svg aria-hidden="true"><use href="#icon-search"/></svg>
-                <input id="target-search" type="search" placeholder="ティッカー・会社名を検索" autocomplete="off">
+                <input id="target-search" type="search" placeholder="ティッカー・会社名・業種を検索" autocomplete="off">
               </label>
               <button class="secondary-button" type="submit">検索</button>
             </div>
@@ -180,9 +185,13 @@
                 <th><button type="button" data-target-sort="ticker">銘柄</button></th>
                 <th><button type="button" data-target-sort="company_name">会社名</button></th>
                 <th>市場</th>
+                <th><button type="button" data-target-sort="industry">業種</button></th>
                 <th class="numeric"><button type="button" data-target-sort="price">株価</button></th>
+                <th class="numeric"><button type="button" data-target-sort="price_change">上昇額</button></th>
+                <th class="numeric"><button type="button" data-target-sort="price_change_pct">変動率</button></th>
                 <th class="numeric"><button type="button" data-target-sort="dollar_volume">流動性</button></th>
                 <th class="numeric"><button type="button" data-target-sort="net">総合評価</button></th>
+                <th class="numeric"><button type="button" data-target-sort="extreme_move_risk">翌日急変</button></th>
                 <th><button type="button" data-target-sort="rating">評価</button></th>
                 <th>状態</th>
                 <th><button type="button" data-target-sort="added_date">追加日</button></th>
@@ -286,6 +295,94 @@
           </footer>
         </section>
       </section>
+
+      <section class="content view" id="etf" hidden>
+        <section class="results-panel etf-panel" aria-labelledby="etf-title">
+          <div class="filters etf-filters">
+            <div>
+              <p class="eyebrow">ETF RECOMMENDATION</p>
+              <h2 id="etf-title">ETF推奨ランキング</h2>
+            </div>
+            <div class="etf-filter-actions">
+              <div class="rating-filters" role="group" aria-label="ETF市場">
+                <button class="filter-chip etf-market-filter active" type="button" data-etf-market="US" aria-pressed="true">米国ETF</button>
+                <button class="filter-chip etf-market-filter" type="button" data-etf-market="JP" aria-pressed="false">日本ETF</button>
+              </div>
+              <button id="etf-refresh-button" class="primary-button" type="button">
+                <svg aria-hidden="true"><use href="#icon-refresh"/></svg><span>ETF再スキャン</span>
+              </button>
+            </div>
+          </div>
+          <div class="etf-disclaimer" role="note">
+            <svg aria-hidden="true"><use href="#icon-info"/></svg>
+            <span>価格は2026年7月時点の概算参考値です。长期历史收益は指数・同種資産の長期傾向を含む参考値で、将来の成果を保証しません。投資判断はご自身で行ってください。</span>
+          </div>
+          <div class="panel-heading etf-panel-heading">
+            <div><p class="eyebrow" id="etf-market-eyebrow">UNITED STATES</p><h2 id="etf-market-title">米国ETF 推奨ランキング</h2></div>
+            <div class="etf-update-context"><span id="etf-source-label">Moomoo + EODHD</span><span id="etf-updated-at">未更新</span><span id="etf-result-count">0 商品</span></div>
+          </div>
+          <div class="table-wrap">
+            <table class="etf-table">
+              <thead><tr>
+                <th><button type="button" data-etf-sort="rank">排名</button></th>
+                <th><button type="button" data-etf-sort="name">商品</button></th>
+                <th><button type="button" data-etf-sort="type">类型</button></th>
+                <th><button type="button" data-etf-sort="leverageSort">レバレッジ</button></th>
+                <th class="numeric"><button type="button" data-etf-sort="price">価格</button></th>
+                <th class="numeric"><button type="button" data-etf-sort="historyReturnSort">长期历史收益（参考）</button></th>
+                <th><button type="button" data-etf-sort="riskSort">风险</button></th>
+                <th class="numeric"><button type="button" data-etf-sort="recommendation">推荐指数</button></th>
+                <th><button type="button" data-etf-sort="reason">推荐理由</button></th>
+              </tr></thead>
+              <tbody id="etf-body"></tbody>
+            </table>
+          </div>
+          <footer class="table-footer"><span id="etf-range-label">0 商品</span><span>列タイトルをクリックして並べ替え</span></footer>
+        </section>
+      </section>
+
+      <section class="content view" id="news" hidden>
+        <div class="summary-grid" aria-label="直近24時間ニュース集計">
+          <button class="summary-card cyan news-summary-filter active" type="button" data-news-evaluation="ALL" aria-pressed="true"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-news"/></svg></div><div><span>市場イベント</span><strong id="news-summary-total">—</strong><small>直近24時間のニュース</small></div></button>
+          <button class="summary-card green news-summary-filter" type="button" data-news-evaluation="POSITIVE" aria-pressed="false"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-trend"/></svg></div><div><span>好材料</span><strong id="news-summary-positive">—</strong><small>クリックして好材料のみ表示</small></div></button>
+          <button class="summary-card red news-summary-filter" type="button" data-news-evaluation="NEGATIVE" aria-pressed="false"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-minus"/></svg></div><div><span>悪材料</span><strong id="news-summary-negative">—</strong><small>クリックして悪材料のみ表示</small></div></button>
+          <button class="summary-card blue news-summary-filter" type="button" data-news-evaluation="NEUTRAL" aria-pressed="false"><div class="summary-icon"><svg aria-hidden="true"><use href="#icon-info"/></svg></div><div><span>中立</span><strong id="news-summary-neutral">—</strong><small>クリックして中立のみ表示</small></div></button>
+        </div>
+
+        <section class="results-panel news-panel" aria-labelledby="news-title">
+          <div class="filters news-filters">
+            <div>
+              <p class="eyebrow">24-HOUR MARKET INTELLIGENCE</p>
+              <h2 id="news-title">株式市場に影響する事件</h2>
+            </div>
+            <div class="filter-controls">
+              <label>評価
+                <select id="news-evaluation-filter" aria-label="ニュース評価">
+                  <option value="ALL">すべて</option>
+                  <option value="POSITIVE">好材料</option>
+                  <option value="NEGATIVE">悪材料</option>
+                  <option value="NEUTRAL">中立</option>
+                </select>
+              </label>
+              <label class="search-box news-search-box" aria-label="ニュース検索">
+                <svg aria-hidden="true"><use href="#icon-search"/></svg>
+                <input id="news-search" type="search" placeholder="事件・銘柄・業種を検索" autocomplete="off">
+              </label>
+              <button id="news-reload" class="secondary-button" type="button">再読み込み</button>
+            </div>
+          </div>
+          <div class="news-window-note">
+            <span class="live-dot"></span><span id="news-window-label">直近24時間を集計中</span>
+            <span id="news-result-count">0 件</span>
+          </div>
+          <div id="news-list" class="news-list"></div>
+          <div id="news-empty-state" class="empty-state" hidden>
+            <div class="empty-icon"><svg aria-hidden="true"><use href="#icon-news"/></svg></div>
+            <h3>該当する市場ニュースがありません</h3>
+            <p>ニュース取得後、または条件を変更するとここに表示されます。</p>
+          </div>
+        </section>
+      </section>
     </main>
 
     <aside id="detail-panel" class="detail-panel" aria-labelledby="detail-title">
@@ -293,6 +390,32 @@
       <div id="detail-content" class="detail-content"></div>
     </aside>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <div id="scan-progress-overlay" class="scan-progress-overlay" hidden>
+      <section class="scan-progress-card" role="dialog" aria-modal="true" aria-labelledby="scan-progress-title" aria-describedby="scan-progress-message">
+        <header class="scan-progress-header">
+          <div><p class="eyebrow">RESCAN PROGRESS</p><h2 id="scan-progress-title">再スキャン実施状況</h2></div>
+          <span id="scan-progress-overall" class="scan-overall-status status-waiting">実施待ち</span>
+        </header>
+        <div class="scan-progress-summary">
+          <strong id="scan-progress-count">0 / 7</strong>
+          <div class="scan-progress-bar" aria-hidden="true"><i id="scan-progress-bar-value"></i></div>
+          <p id="scan-progress-message" aria-live="polite">処理を開始しています</p>
+        </div>
+        <ol id="scan-progress-list" class="scan-progress-list" aria-label="再スキャン工程一覧"></ol>
+        <div id="scan-progress-actions" class="scan-progress-actions" hidden>
+          <p id="scan-freshness-message"></p>
+          <button type="button" data-refresh-action="retry">再試行</button>
+          <button type="button" data-refresh-action="stored">保存データで続行</button>
+          <button type="button" data-refresh-action="news_only">ニュースのみ続行</button>
+          <button type="button" class="secondary-button" data-refresh-action="cancel">中止</button>
+        </div>
+        <footer class="scan-progress-footer">
+          <small>処理中もこの画面は自動更新されます。</small>
+          <button id="scan-progress-stop" class="danger-button" type="button" hidden>停止</button>
+          <button id="scan-progress-close" class="secondary-button" type="button" hidden>閉じる</button>
+        </footer>
+      </section>
+    </div>
   </div>
 
   <svg class="svg-sprite" aria-hidden="true">
@@ -300,6 +423,7 @@
     <symbol id="icon-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
     <symbol id="icon-trend" viewBox="0 0 24 24"><path d="m3 17 6-6 4 4 8-9M15 6h6v6"/></symbol>
     <symbol id="icon-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></symbol>
+    <symbol id="icon-news" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM8 8h8M8 12h8M8 16h5"/></symbol>
     <symbol id="icon-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3A1.7 1.7 0 0 0 10 3V2.8h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></symbol>
     <symbol id="icon-chevrons-left" viewBox="0 0 24 24"><path d="m11 17-5-5 5-5M18 17l-5-5 5-5"/></symbol>
     <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 6v5h-5M4 18v-5h5M6.1 9A7 7 0 0 1 18 6l2 5M4 13l2 5a7 7 0 0 0 11.9-3"/></symbol>

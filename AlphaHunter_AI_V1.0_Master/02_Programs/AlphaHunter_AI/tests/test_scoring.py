@@ -1,4 +1,4 @@
-from app.scoring import FeatureSet, calculate_scores
+from app.scoring import FeatureSet, calculate_available_scores, calculate_scores
 
 
 def test_high_risk_overrides_rating():
@@ -22,3 +22,13 @@ def test_scores_are_bounded():
     assert 0 <= alpha <= 100
     assert 0 <= risk <= 100
     assert 0 <= net <= 100
+
+
+def test_low_coverage_cannot_produce_focus_rating():
+    result = calculate_available_scores(
+        FeatureSet(volume_score=100, liquidity_risk=10),
+        {"volume_score"},
+        {"liquidity_risk"},
+    )
+    assert result[2] < 80
+    assert result[3] == "WATCH"
