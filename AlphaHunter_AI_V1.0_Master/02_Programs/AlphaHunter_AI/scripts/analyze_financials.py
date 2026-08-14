@@ -10,6 +10,8 @@ from app.db import get_connection
 from app.financial_engine.companyfacts import FactPoint
 from app.financial_engine.metrics import analyze_metric, derive_financials
 from app.financial_engine.scoring import calculate_financial_scores
+from app.config import settings
+from app.sec_operations import select_sec_stocks
 
 
 def main() -> None:
@@ -18,6 +20,9 @@ def main() -> None:
     p.add_argument("--all-active", action="store_true")
     p.add_argument("--scan-targets", action="store_true")
     p.add_argument("--as-of", default=date.today().isoformat())
+    p.add_argument(
+        "--max-stocks", type=int, default=settings.financial_sync_stock_limit
+    )
     args = p.parse_args()
 
     config = json.loads(
@@ -25,27 +30,20 @@ def main() -> None:
     )["metrics"]
 
     with get_connection() as conn:
-        if args.ticker:
-            marks = ",".join("?" for _ in args.ticker)
-            stocks = conn.execute(
-                f"SELECT stock_id,ticker FROM stock_master WHERE ticker IN ({marks})",
-                tuple(t.upper() for t in args.ticker),
-            ).fetchall()
-        elif args.scan_targets:
-            stocks = conn.execute(
-                """
-                SELECT sm.stock_id,sm.ticker
-                FROM scan_target st
-                JOIN stock_master sm ON sm.stock_id=st.stock_id
-                WHERE sm.is_active=1
-                """
-            ).fetchall()
-        elif args.all_active:
-            stocks = conn.execute(
-                "SELECT stock_id,ticker FROM stock_master WHERE is_active=1"
-            ).fetchall()
-        else:
-            raise SystemExit("Specify --ticker, --scan-targets, or --all-active")
+        candidates = select_sec_stocks(
+            conn,
+            tickers=args.ticker,
+            scan_targets=args.scan_targets,
+            all_active=args.all_active,
+            max_stocks=args.max_stocks,
+        )
+        stocks = [
+            stock for stock in candidates
+            if conn.execute(
+                "SELECT 1 FROM financial_fact WHERE stock_id=? AND filed_date<=? LIMIT 1",
+                (stock["stock_id"], args.as_of),
+            ).fetchone()
+        ]
 
     for stock in stocks:
         analyses = {}

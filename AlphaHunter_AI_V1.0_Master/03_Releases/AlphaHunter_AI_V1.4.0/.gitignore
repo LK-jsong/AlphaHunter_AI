@@ -1,0 +1,14 @@
+.venv/
+.runtime/
+.test_deps/
+.design_*.txt
+__pycache__/
+*.py[cod]
+.pytest_cache/
+pytest-cache-files-*/
+.env
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+data/backtest_run_*.csv

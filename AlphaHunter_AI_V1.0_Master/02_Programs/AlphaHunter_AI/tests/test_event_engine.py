@@ -30,3 +30,16 @@ def test_detects_major_contract():
         "SEC", "8-K"
     )
     assert any(x.event_code == "MAJOR_CONTRACT" for x in found)
+
+
+def test_detects_japanese_news_material_without_sec_form():
+    found = make_classifier().classify(
+        "対象企業が大型契約を獲得し、業績予想を上方修正",
+        "MOOMOO_NEWS",
+        enforce_form_type=False,
+    )
+
+    assert {item.event_code for item in found} >= {
+        "MAJOR_CONTRACT",
+        "GUIDANCE_RAISED",
+    }

@@ -4,13 +4,37 @@ from datetime import date
 from pathlib import Path
 import time
 import socket
-from typing import Protocol
+from typing import Callable, Protocol
 import pandas as pd
 
 REQUIRED_COLUMNS = ["date", "open", "high", "low", "close", "volume"]
+US_TRADABLE_EXCHANGES = {"US_NASDAQ", "US_NYSE", "US_AMEX"}
+SNAPSHOT_BATCH_SIZE = 400
+OWNER_PLATE_BATCH_SIZE = 200
 
 class MarketDataError(RuntimeError):
     pass
+
+
+class OperationCancelled(RuntimeError):
+    """Raised when a running scan is cancelled by the user."""
+
+
+def _raise_if_cancelled(cancel_check: Callable[[], bool] | None) -> None:
+    if cancel_check and cancel_check():
+        raise OperationCancelled("Scan cancelled by user.")
+
+
+def _cooperative_sleep(
+    seconds: float, cancel_check: Callable[[], bool] | None
+) -> None:
+    deadline = time.monotonic() + max(0.0, seconds)
+    while True:
+        _raise_if_cancelled(cancel_check)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(remaining, 0.25))
 
 class MarketDataProvider(Protocol):
     def history(self, ticker: str, period: str = "6mo") -> pd.DataFrame: ...
@@ -77,14 +101,19 @@ def normalize_ohlcv(df: pd.DataFrame) -> pd.DataFrame:
 class YahooFinanceProvider:
     auto_adjust: bool = False
     def history(self, ticker: str, period: str = "6mo") -> pd.DataFrame:
+        # Yahoo uses a dash for US share classes (for example PBR-A), while
+        # the project/OpenD master uses a dot (PBR.A).
+        yahoo_ticker = ticker.strip().upper().replace(".", "-")
         try:
             import yfinance as yf
             raw = yf.download(
-                ticker, period=period, interval="1d",
+                yahoo_ticker, period=period, interval="1d",
                 auto_adjust=self.auto_adjust, progress=False, threads=False
             )
         except Exception as exc:
-            raise MarketDataError(f"Yahoo download failed for {ticker}: {exc}") from exc
+            raise MarketDataError(
+                f"Yahoo download failed for {ticker}: {exc}"
+            ) from exc
         return normalize_ohlcv(raw)
 
 @dataclass
@@ -106,6 +135,7 @@ class MoomooOpenDProvider:
     adjustment: str = "qfq"
     page_size: int = 1000
     request_interval_seconds: float = 0.55
+    connect_timeout_seconds: float = 20.0
     _quote_ctx: object | None = field(default=None, init=False, repr=False)
     _last_request_started: float = field(default=0.0, init=False, repr=False)
 
@@ -119,7 +149,7 @@ class MoomooOpenDProvider:
             ) from exc
         if self._quote_ctx is None:
             self._ensure_available()
-            self._quote_ctx = OpenQuoteContext(host=self.host, port=int(self.port))
+            self._open_quote_context(OpenQuoteContext)
         return self
 
     def __exit__(self, exc_type, exc, traceback):
@@ -130,6 +160,23 @@ class MoomooOpenDProvider:
         if self._quote_ctx is not None:
             self._quote_ctx.close()
             self._quote_ctx = None
+
+    def _configure_context_timeout(self) -> None:
+        setter = getattr(self._quote_ctx, "set_sync_query_connect_timeout", None)
+        if callable(setter):
+            setter(max(1.0, float(self.connect_timeout_seconds)))
+
+    def _open_quote_context(self, context_class) -> None:
+        try:
+            self._quote_ctx = context_class(
+                host=self.host,
+                port=int(self.port),
+                is_async_connect=True,
+            )
+        except TypeError:
+            # Keep compatibility with injected/older SDK context classes.
+            self._quote_ctx = context_class(host=self.host, port=int(self.port))
+        self._configure_context_timeout()
 
     def _code(self, ticker: str) -> str:
         value = ticker.strip().upper()
@@ -147,16 +194,20 @@ class MoomooOpenDProvider:
                 "Start OpenD before scanning."
             ) from exc
 
-    def screen_stocks(self, max_price: float | None = None) -> pd.DataFrame:
+    def screen_stocks(
+        self,
+        max_price: float | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> pd.DataFrame:
         """Return the complete OpenD stock-screener result for the configured market.
 
-        Price is the only admission filter. Other fields are requested solely as
-        scoring inputs and never remove a security from the candidate universe.
+        Price is the user-configured filter. OTC, delisted, suspended, and other
+        non-normal securities are removed before this method returns.
         """
         try:
             from moomoo import (
                 AccumulateFilter, Market, OpenQuoteContext, RET_OK,
-                SimpleFilter, StockField,
+                SecurityType, SimpleFilter, StockField,
             )
         except Exception as exc:
             raise MarketDataError("moomoo-api is unavailable.") from exc
@@ -194,15 +245,18 @@ class MoomooOpenDProvider:
         rate_interval = max(self.request_interval_seconds, 3.1)
         rate_retries = 0
         try:
+            _raise_if_cancelled(cancel_check)
             if owns_context:
                 self._ensure_available()
-                self._quote_ctx = OpenQuoteContext(host=self.host, port=int(self.port))
+            self._open_quote_context(OpenQuoteContext)
             while True:
+                _raise_if_cancelled(cancel_check)
                 wait_seconds = rate_interval - (
                     time.monotonic() - self._last_request_started
                 )
                 if wait_seconds > 0:
-                    time.sleep(wait_seconds)
+                    _cooperative_sleep(wait_seconds, cancel_check)
+                _raise_if_cancelled(cancel_check)
                 self._last_request_started = time.monotonic()
                 ret, payload = self._quote_ctx.get_stock_filter(
                     market, filter_list=filters, begin=begin, num=200
@@ -211,7 +265,7 @@ class MoomooOpenDProvider:
                     message = str(payload)
                     if any(token in message for token in ("頻度", "频率", "too frequent")) and rate_retries < 3:
                         rate_retries += 1
-                        time.sleep(31)
+                        _cooperative_sleep(31, cancel_check)
                         continue
                     raise MarketDataError(f"OpenD stock screener failed: {payload}")
                 rate_retries = 0
@@ -225,7 +279,81 @@ class MoomooOpenDProvider:
                 begin += len(page)
                 if begin >= int(all_count):
                     break
-        except MarketDataError:
+
+            _raise_if_cancelled(cancel_check)
+            ret, basic_info = self._quote_ctx.get_stock_basicinfo(
+                market,
+                SecurityType.STOCK,
+            )
+            if ret != RET_OK:
+                raise MarketDataError(
+                    f"OpenD security master request failed: {basic_info}"
+                )
+            required_basic_columns = {"code", "exchange_type", "delisting"}
+            if not required_basic_columns.issubset(basic_info.columns):
+                missing = sorted(required_basic_columns - set(basic_info.columns))
+                raise MarketDataError(
+                    f"OpenD security master omitted required fields: {missing}"
+                )
+
+            basic_by_code = {
+                str(row["code"]): row
+                for _, row in basic_info.iterrows()
+                if str(row["exchange_type"]) in US_TRADABLE_EXCHANGES
+                and not bool(row["delisting"])
+            }
+            eligible_records = [
+                row for row in records
+                if str(row.get("stock_code", "")) in basic_by_code
+            ]
+            codes = [str(row["stock_code"]) for row in eligible_records]
+            snapshot_by_code: dict[str, object] = {}
+            for start in range(0, len(codes), SNAPSHOT_BATCH_SIZE):
+                _raise_if_cancelled(cancel_check)
+                batch = codes[start:start + SNAPSHOT_BATCH_SIZE]
+                ret, snapshots = self._quote_ctx.get_market_snapshot(batch)
+                if ret != RET_OK:
+                    raise MarketDataError(
+                        f"OpenD trading-status request failed: {snapshots}"
+                    )
+                if not {"code", "sec_status", "suspension"}.issubset(
+                    snapshots.columns
+                ):
+                    raise MarketDataError(
+                        "OpenD trading-status response omitted required fields."
+                    )
+                snapshot_by_code.update(
+                    (str(row["code"]), row)
+                    for _, row in snapshots.iterrows()
+                )
+
+            tradable_records: list[dict] = []
+            for row in eligible_records:
+                code = str(row["stock_code"])
+                snapshot = snapshot_by_code.get(code)
+                if snapshot is None:
+                    continue
+                suspended = str(snapshot["suspension"]).strip().lower() in {
+                    "1", "true", "yes",
+                }
+                if str(snapshot["sec_status"]).upper() != "NORMAL" or suspended:
+                    continue
+                row["exchange_type"] = str(basic_by_code[code]["exchange_type"])
+                row["sec_status"] = str(snapshot["sec_status"])
+                for source_name, target_name in (
+                    ("prev_close_price", "previous_close"),
+                    ("open_price", "snapshot_open"),
+                    ("high_price", "snapshot_high"),
+                    ("low_price", "snapshot_low"),
+                    ("volume", "snapshot_volume"),
+                    ("turnover", "snapshot_turnover"),
+                    ("update_time", "snapshot_time"),
+                ):
+                    if source_name in snapshots.columns:
+                        row[target_name] = snapshot[source_name]
+                tradable_records.append(row)
+            records = tradable_records
+        except (MarketDataError, OperationCancelled):
             raise
         except Exception as exc:
             raise MarketDataError(
@@ -236,8 +364,134 @@ class MoomooOpenDProvider:
             if owns_context:
                 self.close()
         if not records:
-            raise MarketDataError("OpenD stock screener returned no securities.")
+            raise MarketDataError(
+                "OpenD stock screener returned no tradable securities."
+            )
         return pd.DataFrame.from_records(records)
+
+    def fetch_industries(
+        self,
+        codes: list[str],
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> dict[str, str]:
+        """Return OpenD industry-plate names keyed by normalized stock code."""
+        normalized_codes = list(dict.fromkeys(
+            self._code(code) for code in codes if str(code).strip()
+        ))
+        if not normalized_codes:
+            return {}
+        try:
+            from moomoo import OpenQuoteContext, RET_OK
+        except Exception as exc:
+            raise MarketDataError("moomoo-api is unavailable.") from exc
+
+        owns_context = self._quote_ctx is None
+        industries: dict[str, str] = {}
+        try:
+            _raise_if_cancelled(cancel_check)
+            if owns_context:
+                self._ensure_available()
+            self._open_quote_context(OpenQuoteContext)
+            for start in range(0, len(normalized_codes), OWNER_PLATE_BATCH_SIZE):
+                _raise_if_cancelled(cancel_check)
+                batch = normalized_codes[start:start + OWNER_PLATE_BATCH_SIZE]
+                wait_seconds = 3.1 - (time.monotonic() - self._last_request_started)
+                if wait_seconds > 0:
+                    _cooperative_sleep(wait_seconds, cancel_check)
+                self._last_request_started = time.monotonic()
+                ret, payload = self._quote_ctx.get_owner_plate(batch)
+                if ret != RET_OK:
+                    raise MarketDataError(
+                        f"OpenD industry request failed: {payload}"
+                    )
+                required = {"code", "plate_name", "plate_type"}
+                if not required.issubset(payload.columns):
+                    missing = sorted(required - set(payload.columns))
+                    raise MarketDataError(
+                        f"OpenD industry response omitted required fields: {missing}"
+                    )
+                for _, row in payload.iterrows():
+                    plate_type = str(row["plate_type"]).strip().upper()
+                    if not plate_type.endswith("INDUSTRY"):
+                        continue
+                    code = str(row["code"]).strip().upper()
+                    plate_name = str(row["plate_name"]).strip()
+                    if code and plate_name and code not in industries:
+                        industries[code] = plate_name
+        except (MarketDataError, OperationCancelled):
+            raise
+        except Exception as exc:
+            raise MarketDataError(
+                f"Could not retrieve industries through OpenD at "
+                f"{self.host}:{self.port}: {exc}"
+            ) from exc
+        finally:
+            if owns_context:
+                self.close()
+        return industries
+
+    def search_news(self, keyword: str, max_count: int = 100) -> pd.DataFrame:
+        """Search OpenD news and notices for one candidate ticker."""
+        if not keyword.strip():
+            raise MarketDataError("News search keyword is empty.")
+        if max_count < 1 or max_count > 100:
+            raise MarketDataError("OpenD news max_count must be between 1 and 100.")
+        try:
+            from moomoo import NewsSubType, OpenQuoteContext, RET_OK
+        except (ImportError, AttributeError) as exc:
+            raise MarketDataError(
+                "OpenD news search requires moomoo-api 10.8 or later. "
+                "Run: python -m pip install --upgrade \"moomoo-api>=10.8,<11\""
+            ) from exc
+
+        owns_context = self._quote_ctx is None
+        try:
+            if owns_context:
+                self._ensure_available()
+            self._open_quote_context(OpenQuoteContext)
+            wait_seconds = max(self.request_interval_seconds, 3.1) - (
+                time.monotonic() - self._last_request_started
+            )
+            if wait_seconds > 0:
+                time.sleep(wait_seconds)
+            self._last_request_started = time.monotonic()
+            if not hasattr(self._quote_ctx, "get_search_news"):
+                raise MarketDataError(
+                    "The installed moomoo-api does not support news search; "
+                    "upgrade it to version 10.8 or later."
+                )
+            ret, data = self._quote_ctx.get_search_news(
+                keyword.strip(),
+                max_count=max_count,
+                news_sub_type=NewsSubType.ALL,
+            )
+            if ret != RET_OK:
+                raise MarketDataError(
+                    f"OpenD news search failed for {keyword}: {data}"
+                )
+            if not isinstance(data, pd.DataFrame):
+                raise MarketDataError(
+                    f"OpenD news search returned an invalid response for {keyword}."
+                )
+            required = {
+                "title", "news_sub_type", "source", "publish_time",
+                "related_securities", "url",
+            }
+            if not required.issubset(data.columns):
+                missing = sorted(required - set(data.columns))
+                raise MarketDataError(
+                    f"OpenD news response omitted fields: {missing}"
+                )
+            return data.copy()
+        except MarketDataError:
+            raise
+        except Exception as exc:
+            raise MarketDataError(
+                f"Could not search OpenD news for {keyword}: {exc}"
+            ) from exc
+        finally:
+            if owns_context:
+                self.close()
 
     def history(self, ticker: str, period: str = "6mo") -> pd.DataFrame:
         try:
@@ -269,9 +523,12 @@ class MoomooOpenDProvider:
         try:
             if owns_context:
                 self._ensure_available()
-                self._quote_ctx = OpenQuoteContext(host=self.host, port=int(self.port))
+            self._open_quote_context(OpenQuoteContext)
             quote_ctx = self._quote_ctx
-            wait_seconds = self.request_interval_seconds - (
+            # OpenD history quota is stricter than snapshot requests. Keep a
+            # conservative one-request-per-second floor across tickers.
+            history_interval = max(self.request_interval_seconds, 1.05)
+            wait_seconds = history_interval - (
                 time.monotonic() - self._last_request_started
             )
             if wait_seconds > 0:

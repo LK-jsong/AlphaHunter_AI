@@ -1,0 +1,325 @@
+{
+  "version": "1.0",
+  "rules": [
+    {
+      "event_code": "ATM_OFFERING",
+      "keywords": [
+        "at-the-market",
+        "sales agreement",
+        "equity distribution agreement",
+        "atm program",
+        "atm増資",
+        "市場内公募"
+      ],
+      "form_types": [
+        "8-K",
+        "S-3",
+        "424B5"
+      ],
+      "confidence_boost": 0.18,
+      "materiality_boost": 12
+    },
+    {
+      "event_code": "PUBLIC_OFFERING",
+      "keywords": [
+        "underwritten public offering",
+        "registered direct offering",
+        "common stock offering",
+        "公募増資",
+        "株式公開募集",
+        "登録直接募集"
+      ],
+      "form_types": [
+        "8-K",
+        "S-1",
+        "S-3",
+        "424B4",
+        "424B5"
+      ],
+      "confidence_boost": 0.18,
+      "materiality_boost": 10
+    },
+    {
+      "event_code": "REVERSE_SPLIT",
+      "keywords": [
+        "reverse stock split",
+        "reverse split ratio",
+        "株式併合",
+        "逆株式分割"
+      ],
+      "form_types": [
+        "8-K",
+        "DEF 14A",
+        "PRE 14A"
+      ],
+      "confidence_boost": 0.22,
+      "materiality_boost": 10
+    },
+    {
+      "event_code": "DELISTING_NOTICE",
+      "keywords": [
+        "delisting",
+        "minimum bid price requirement",
+        "nasdaq compliance notice",
+        "上場廃止",
+        "上場基準違反",
+        "最低入札価格要件"
+      ],
+      "form_types": [
+        "8-K"
+      ],
+      "confidence_boost": 0.22,
+      "materiality_boost": 12
+    },
+    {
+      "event_code": "GOING_CONCERN",
+      "keywords": [
+        "substantial doubt about our ability to continue as a going concern",
+        "going concern",
+        "継続企業の前提",
+        "ゴーイングコンサーン"
+      ],
+      "form_types": [
+        "10-K",
+        "10-Q",
+        "8-K"
+      ],
+      "confidence_boost": 0.25,
+      "materiality_boost": 15
+    },
+    {
+      "event_code": "MAJOR_CONTRACT",
+      "keywords": [
+        "material definitive agreement",
+        "multi-year contract",
+        "purchase order",
+        "awarded a contract",
+        "大型契約",
+        "複数年契約",
+        "契約を獲得",
+        "受注を獲得"
+      ],
+      "form_types": [
+        "8-K"
+      ],
+      "confidence_boost": 0.18,
+      "materiality_boost": 10
+    },
+    {
+      "event_code": "MERGER_ACQUISITION",
+      "keywords": [
+        "agreement and plan of merger",
+        "merger agreement",
+        "acquisition agreement",
+        "business combination",
+        "合併契約",
+        "買収契約",
+        "経営統合"
+      ],
+      "form_types": [
+        "8-K",
+        "S-4"
+      ],
+      "confidence_boost": 0.22,
+      "materiality_boost": 14
+    },
+    {
+      "event_code": "INSIDER_BUY",
+      "keywords": [
+        "transaction code p",
+        "open market purchase",
+        "acquired",
+        "インサイダー買い",
+        "内部者買い"
+      ],
+      "form_types": [
+        "4"
+      ],
+      "confidence_boost": 0.2,
+      "materiality_boost": 8
+    },
+    {
+      "event_code": "INSIDER_SELL",
+      "keywords": [
+        "transaction code s",
+        "open market sale",
+        "disposed",
+        "インサイダー売り",
+        "内部者売り"
+      ],
+      "form_types": [
+        "4"
+      ],
+      "confidence_boost": 0.15,
+      "materiality_boost": 5
+    },
+    {
+      "event_code": "GUIDANCE_RAISED",
+      "keywords": [
+        "raises guidance",
+        "increases outlook",
+        "expects revenue to exceed",
+        "ガイダンス引き上げ",
+        "業績予想を上方修正",
+        "見通しを引き上げ"
+      ],
+      "form_types": [
+        "8-K",
+        "10-Q"
+      ],
+      "confidence_boost": 0.18,
+      "materiality_boost": 9
+    },
+    {
+      "event_code": "GUIDANCE_CUT",
+      "keywords": [
+        "lowers guidance",
+        "reduces outlook",
+        "withdraws guidance",
+        "ガイダンス引き下げ",
+        "業績予想を下方修正",
+        "見通しを引き下げ"
+      ],
+      "form_types": [
+        "8-K",
+        "10-Q"
+      ],
+      "confidence_boost": 0.2,
+      "materiality_boost": 10
+    },
+    {
+      "event_code": "STRATEGIC_PARTNERSHIP",
+      "keywords": [
+        "strategic partnership",
+        "strategic alliance",
+        "戦略的提携",
+        "業務提携"
+      ],
+      "confidence_boost": 0.16,
+      "materiality_boost": 8
+    },
+    {
+      "event_code": "SHARE_BUYBACK",
+      "keywords": [
+        "share repurchase",
+        "stock buyback",
+        "自社株買い",
+        "自己株式取得"
+      ],
+      "confidence_boost": 0.18,
+      "materiality_boost": 8
+    },
+    {
+      "event_code": "FDA_APPROVAL",
+      "keywords": [
+        "fda approval",
+        "fda approves",
+        "fda承認",
+        "米食品医薬品局が承認"
+      ],
+      "confidence_boost": 0.24,
+      "materiality_boost": 14
+    },
+    {
+      "event_code": "FDA_REJECTION",
+      "keywords": [
+        "fda rejection",
+        "complete response letter",
+        "fdaが却下",
+        "承認申請を却下"
+      ],
+      "confidence_boost": 0.24,
+      "materiality_boost": 14
+    },
+    {
+      "event_code": "COMPLIANCE_REGAINED",
+      "keywords": [
+        "regained compliance",
+        "compliance restored",
+        "上場基準への適合を回復",
+        "コンプライアンスを回復"
+      ],
+      "confidence_boost": 0.2,
+      "materiality_boost": 10
+    },
+    {
+      "event_code": "SEC_INVESTIGATION",
+      "keywords": [
+        "sec investigation",
+        "subpoena from the sec",
+        "secの調査",
+        "証券取引委員会の調査"
+      ],
+      "confidence_boost": 0.2,
+      "materiality_boost": 12
+    },
+    {
+      "event_code": "EARNINGS_BEAT",
+      "keywords": [
+        "beats estimates",
+        "earnings beat",
+        "予想を上回る",
+        "市場予想を上回り",
+        "好決算"
+      ],
+      "confidence_boost": 0.14,
+      "materiality_boost": 7
+    },
+    {
+      "event_code": "EARNINGS_MISS",
+      "keywords": [
+        "misses estimates",
+        "earnings miss",
+        "予想を下回る",
+        "市場予想を下回り",
+        "決算不振"
+      ],
+      "confidence_boost": 0.14,
+      "materiality_boost": 7
+    },
+    {
+      "event_code": "PRODUCT_LAUNCH",
+      "keywords": [
+        "product launch",
+        "launches new product",
+        "新製品を発表",
+        "新製品を発売"
+      ],
+      "confidence_boost": 0.12,
+      "materiality_boost": 5
+    },
+    {
+      "event_code": "CLINICAL_SUCCESS",
+      "keywords": [
+        "met primary endpoint",
+        "positive clinical results",
+        "主要評価項目を達成",
+        "良好な臨床試験結果"
+      ],
+      "confidence_boost": 0.22,
+      "materiality_boost": 13
+    },
+    {
+      "event_code": "CLINICAL_FAILURE",
+      "keywords": [
+        "failed primary endpoint",
+        "clinical trial failed",
+        "主要評価項目を達成できず",
+        "臨床試験に失敗"
+      ],
+      "confidence_boost": 0.22,
+      "materiality_boost": 13
+    },
+    {
+      "event_code": "PATENT_GRANTED",
+      "keywords": [
+        "patent granted",
+        "granted a patent",
+        "特許を取得",
+        "特許が付与"
+      ],
+      "confidence_boost": 0.14,
+      "materiality_boost": 5
+    }
+  ]
+}

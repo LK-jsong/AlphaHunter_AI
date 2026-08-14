@@ -1,9 +1,12 @@
 .venv/
+.runtime/
 .test_deps/
 .design_*.txt
 __pycache__/
 *.py[cod]
+*.log
 .pytest_cache/
+.pytest_run*/
 pytest-cache-files-*/
 .env
 data/*.db
